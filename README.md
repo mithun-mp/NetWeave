@@ -2,7 +2,7 @@
 
 Desktop-first, hardware-independent, workload-aware multi-interface network orchestration and adaptive data transmission platform.
 
-> **Project Status (Day 01 / 60-day development timeline):** Clean production baseline prepared. `EXP01`–`EXP05` are retired (preserved in local archive only). The **sole active implemented package** is read-only interface discovery experiment **`P01`** (`experiments/p01_interface_identification/`), with defects `P01-F01`–`P01-F05` corrected and regression-tested on Windows 11. Production implementation has **not** started; native Linux validation and multi-uplink experiments (`P02`–`P04`) remain pending.
+> **Project Status (Phase 02.1 & 02.2 — Development Foundation):** Design baselines are frozen (`d01d23c`). Active production foundation code consists of CLI entrypoints (`cmd/netweave-desktop`, `cmd/netweave-receiver`, `v0.1.0-dev`), stdlib-only domain types/errors/state-machine guards (`internal/domain`), and the deterministic segment planner (`internal/transfer`). Read-only interface discovery experiment **`P01`** (`experiments/p01_interface_identification/`) remains retained and untouched. Networking, SOCKS5, TLS 1.3 receiver, SQLite persistence, and desktop UI are **not yet implemented**. `v0.1.0` has **not** been released yet.
 
 ## Product Objectives (Hardware-Independent)
 
@@ -19,7 +19,10 @@ Desktop-first, hardware-independent, workload-aware multi-interface network orch
 | `EXP01`–`EXP05` smoke tests & Command Center | **Retired** | Validated feasibility and discarded; preserved in local archive only |
 | Multi-uplink feasibility (`P02`–`P04`) | **Planned** | Requires a second active physical uplink and controlled test endpoint |
 | Native Linux / Kali validation | **Pending** | Portable `P01` path cross-compiles cleanly (`linux/amd64`); runtime untested |
-| Production architecture (`cmd/`, `internal/`, `desktop/`, etc.) | **Planned (empty)** | All 10 production/support directories remain intentionally empty |
+| Production entrypoints (`cmd/netweave-desktop`, `cmd/netweave-receiver`) | **Scaffolded (`v0.1.0-dev`)** | `--help`, `--version`, argument validation, honest unimplemented status (no UI, listener, or DB yet) |
+| Domain foundation (`internal/domain`) | **Implemented (stdlib-only)** | Core domain types, opaque/monotonic IDs, 15 error categories, 9 pure state-machine guards, deep-copy snapshots |
+| Segment planner (`internal/transfer`) | **Implemented (pure logic)** | Overflow-safe `O(1)` planning (`1 MiB` default, `16 GiB` / `65,536` limits, `ATV-14`/`15`); no wire/TLS engine yet |
+| Remaining production modules (`diag`, `store`, `app`, `platform`, `netintel`, `orchestrator`, UI) | **Not yet implemented** | Scheduled in Phases `02.3`–`09` per [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md) |
 
 ## Current vs. Proposed Technical Stack
 
@@ -50,13 +53,16 @@ NetWeave/
 └── docs/               # Baseline setup, feasibility, audit, and cleanup docs
 ```
 
-## Quick Verification (`P01`)
+## Quick Verification
 
 From `<PROJECT_ROOT>`:
 
 ```powershell
 go vet ./...
-go test -race -count=1 -v ./...
+go test -race -count=1 ./...
+go build ./...
+go run ./cmd/netweave-desktop --version
+go run ./cmd/netweave-receiver --version
 go run ./experiments/p01_interface_identification
 go run ./experiments/p01_interface_identification --json
 ```
