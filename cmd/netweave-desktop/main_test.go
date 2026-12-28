@@ -2,14 +2,31 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"netweave.local/netweave/internal/app"
+	"netweave.local/netweave/internal/transfer"
 )
 
 func TestRun(t *testing.T) {
+	tmp := t.TempDir()
+	validCfg := filepath.Join(tmp, "valid.json")
+	if err := os.WriteFile(validCfg, []byte(`{"logging":{"level":"debug"},"trust":{"key_path":"/secret/key.pem"}}`), 0o600); err != nil {
+		t.Fatalf("write valid config: %v", err)
+	}
+	badCfg := filepath.Join(tmp, "bad.json")
+	if err := os.WriteFile(badCfg, []byte(`{"proxy":{"bind_host":"0.0.0.0"}}`), 0o600); err != nil {
+		t.Fatalf("write bad config: %v", err)
+	}
+
 	tests := []struct {
 		name         string
 		args         []string
+		env          map[string]string
 		wantCode     int
 		wantOutParts []string
 		wantErrParts []string
@@ -36,13 +53,38 @@ func TestRun(t *testing.T) {
 			name:         "help flag",
 			args:         []string{"--help"},
 			wantCode:     0,
-			wantOutParts: []string{"Usage: netweave-desktop", "scaffold only"},
+			wantOutParts: []string{"Usage: netweave-desktop", "check-config"},
+		},
+		{
+			name:         "check-config defaults",
+			args:         []string{"--check-config"},
+			wantCode:     0,
+			wantOutParts: []string{"configuration valid", "127.0.0.1"},
+		},
+		{
+			name:         "check-config valid file redacts trust path",
+			args:         []string{"--check-config", "--config", validCfg},
+			wantCode:     0,
+			wantOutParts: []string{"configuration valid", `"trust_key_configured":true`},
+		},
+		{
+			name:         "check-config invalid file",
+			args:         []string{"--check-config", "--config", badCfg},
+			wantCode:     1,
+			wantErrParts: []string{"ErrInvalidConfig", "NON_LOOPBACK_PROXY"},
+		},
+		{
+			name:         "check-config error level env still emits summary",
+			args:         []string{"--check-config"},
+			env:          map[string]string{"NETWEAVE_LOG_LEVEL": "error"},
+			wantCode:     0,
+			wantOutParts: []string{"configuration valid"},
 		},
 		{
 			name:         "unknown flag",
 			args:         []string{"--bogus"},
 			wantCode:     2,
-			wantErrParts: []string{"flag provided but not defined"},
+			wantErrParts: []string{"flag provided but not defined", "Usage: netweave-desktop"},
 		},
 		{
 			name:         "unexpected positional arg",
@@ -55,7 +97,7 @@ func TestRun(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			var out, errBuf bytes.Buffer
-			got := run(tc.args, &out, &errBuf)
+			got := run(tc.args, &out, &errBuf, tc.env)
 			if got != tc.wantCode {
 				t.Fatalf("exit code = %d, want %d (stdout=%q stderr=%q)", got, tc.wantCode, out.String(), errBuf.String())
 			}
@@ -75,9 +117,29 @@ func TestRun(t *testing.T) {
 			if tc.name == "help flag" && errBuf.Len() != 0 {
 				t.Errorf("expected empty stderr on --help, got %q", errBuf.String())
 			}
-			if tc.name == "unknown flag" && !strings.Contains(errBuf.String(), "Usage: netweave-desktop") {
-				t.Errorf("expected usage on stderr for unknown flag, got %q", errBuf.String())
+			if tc.name == "check-config valid file redacts trust path" {
+				if strings.Contains(out.String(), "/secret/key.pem") {
+					t.Fatalf("check-config leaked raw trust key path: %s", out.String())
+				}
+				if !json.Valid(bytes.TrimSpace(out.Bytes())) {
+					t.Fatalf("check-config output is not valid JSON: %s", out.String())
+				}
 			}
 		})
+	}
+}
+
+// TestConfigMirrorsTransferConstants guards against drift between internal/app defaults
+// and internal/transfer limits without breaking DEPENDENCY_ARCHITECTURE.md (app must not import transfer).
+func TestConfigMirrorsTransferConstants(t *testing.T) {
+	cfg := app.DefaultConfig()
+	if cfg.Transfer.SegmentSizeBytes != transfer.DefaultSegmentSize {
+		t.Errorf("SegmentSizeBytes=%d != transfer.DefaultSegmentSize=%d", cfg.Transfer.SegmentSizeBytes, transfer.DefaultSegmentSize)
+	}
+	if cfg.Transfer.MaxFileSizeBytes != transfer.MaxFileSize {
+		t.Errorf("MaxFileSizeBytes=%d != transfer.MaxFileSize=%d", cfg.Transfer.MaxFileSizeBytes, transfer.MaxFileSize)
+	}
+	if cfg.Transfer.MaxSegmentCount != transfer.MaxSegmentCount {
+		t.Errorf("MaxSegmentCount=%d != transfer.MaxSegmentCount=%d", cfg.Transfer.MaxSegmentCount, transfer.MaxSegmentCount)
 	}
 }
