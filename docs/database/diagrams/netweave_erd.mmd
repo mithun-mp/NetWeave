@@ -1,0 +1,94 @@
+erDiagram
+    schema_migrations {
+        INTEGER version PK
+        TEXT name UK
+        TEXT checksum_sha256
+        TEXT applied_at_utc
+    }
+    app_settings {
+        TEXT setting_key PK
+        TEXT value_json
+        INTEGER policy_revision
+        TEXT updated_at_utc
+    }
+    peer_trust {
+        TEXT peer_id PK
+        TEXT role
+        TEXT auth_method
+        TEXT credential_ref
+        INTEGER max_transfer_bytes
+        TEXT revoked_at_utc
+    }
+    transfers {
+        TEXT transfer_id PK
+        TEXT role PK
+        TEXT peer_id FK
+        TEXT file_name
+        INTEGER total_size_bytes
+        INTEGER segment_count
+        INTEGER acked_segment_count
+        TEXT total_sha256
+        TEXT state
+        INTEGER version
+    }
+    transfer_segments {
+        TEXT transfer_id PK,FK
+        TEXT role PK,FK
+        INTEGER segment_index PK
+        INTEGER offset_bytes
+        INTEGER length_bytes
+        TEXT expected_sha256
+        TEXT state
+        INTEGER last_attempt_id
+        INTEGER retry_count
+    }
+    diagnostic_events {
+        INTEGER event_id PK
+        TEXT occurred_at_utc
+        TEXT severity
+        TEXT component
+        TEXT event_code
+        TEXT transfer_id
+    }
+    hardware_identities {
+        TEXT hw_id PK
+        TEXT host_key UK
+        TEXT mac_hint
+        TEXT adapter_class
+        TEXT user_alias
+        INTEGER is_uncertain
+    }
+    network_profiles {
+        TEXT profile_id PK
+        TEXT hw_id FK
+        TEXT display_name
+        INTEGER is_metered
+        INTEGER is_trusted
+    }
+    network_policies {
+        TEXT policy_id PK
+        INTEGER policy_revision
+        TEXT profile_id FK
+        TEXT hw_id FK
+        TEXT mode
+        INTEGER strict_bind
+        INTEGER allow_fallback
+    }
+    metric_samples {
+        INTEGER sample_id PK
+        TEXT hw_id FK
+        TEXT profile_id FK
+        TEXT bucket_start_utc
+        INTEGER window_seconds
+        REAL rtt_ms_avg
+        REAL loss_pct_avg
+        REAL health_score_avg
+    }
+
+    peer_trust ||--o{ transfers : "authorizes"
+    transfers ||--o{ transfer_segments : "contains"
+    hardware_identities ||--o{ network_profiles : "attaches"
+    hardware_identities ||--o{ network_policies : "scoped_to"
+    network_profiles ||--o{ network_policies : "scoped_to"
+    hardware_identities ||--o{ metric_samples : "records"
+    network_profiles ||--o{ metric_samples : "tags"
