@@ -1,0 +1,8 @@
+{
+  "go.useLanguageServer": true,
+  "go.formatTool": "gofmt",
+  "go.lintTool": "go vet",
+  "go.testFlags": ["-v", "-race"],
+  "files.trimTrailingWhitespace": true,
+  "files.insertFinalNewline": true
+}

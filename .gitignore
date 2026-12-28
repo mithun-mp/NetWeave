@@ -1,0 +1,91 @@
+# Compiled binaries and executables
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.node
+*.bin
+*.test
+*.out
+bin/
+dist/
+build/
+
+# Go build / coverage artifacts
+coverage.txt
+coverage.out
+*.prof
+
+# Frontend dependencies, build output, and generated Wails bindings
+node_modules/
+**/frontend/dist/
+**/desktop/dist/
+**/frontend/bindings/
+.vite/
+
+# Temporary SQLite databases and journals
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+*.sqlite-shm
+*.sqlite-wal
+*.tmp
+*.temp
+*.bak
+*.swp
+*~
+
+# Logs
+*.log
+logs/
+
+# Local environment and secret files
+.env
+.env.*
+*.env
+!.env.example
+
+# Credentials, private keys, and certificates
+*.pem
+*.key
+*.crt
+*.cer
+*.pfx
+*.p12
+*.jks
+secrets/
+credentials*.json
+*.credentials
+
+# Local backups and archives
+local_backup*/
+*_local_backup*/
+backups/
+*.backup
+*.bundle
+*.tar
+*.tar.gz
+*.zip
+
+# Machine-specific configuration and editor state
+*.local.json
+*.local.yaml
+*.local.toml
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/*.local.json
+.idea/
+
+# Packet captures and large benchmark dumps
+*.pcap
+*.pcapng
+*.cap
+
+# Private architecture audit reports and private docs
+NetWeave_Independent_Architecture_Audit.pdf
+*_Architecture_Audit.pdf
+docs/private/
