@@ -1,0 +1,17 @@
+sequenceDiagram
+    participant OS as Signal / Window Close
+    participant App as MOD-01 Lifecycle
+    participant UI as MOD-23 Bridge
+    participant TOE as MOD-11 Proxy
+    participant MTE as MOD-14 Transfer
+    participant NIE as MOD-04/05/06
+    participant DB as MOD-20 Store
+
+    OS->>App: SIGINT / SIGTERM / Close
+    App->>App: Cancel root ctx (sync.Once)
+    App->>UI: Stop event push
+    App->>MTE: Drain & checkpoint active transfers
+    App->>TOE: Stop listeners & release leases
+    App->>NIE: Stop watchers & probe pool
+    App->>DB: Flush critical queue + WAL TRUNCATE + Close
+    App-->>OS: Exit 0 (within ShutdownTimeout)

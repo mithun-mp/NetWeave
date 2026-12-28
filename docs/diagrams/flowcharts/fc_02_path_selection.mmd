@@ -1,0 +1,14 @@
+flowchart TD
+    A["WorkloadRequest"] --> B["Classify Profile (no DPI)"]
+    B --> C{"Hard pin set?"}
+    C -- Yes --> D{"Pinned eligible & allowed?"}
+    D -- No --> R1["REJECT: ErrPolicyRejected / ErrNoEligiblePath"]
+    D -- Yes --> RES["Reserve slot in ReservationLedger"]
+    C -- No --> F["Filter deny, uncertain, down, metered-bulk"]
+    F --> G{"Candidates remain?"}
+    G -- No --> R1
+    G -- Yes --> H["Rank by profile & health hysteresis"]
+    H --> RES
+    RES --> J{"Slot granted?"}
+    J -- No --> R2["REJECT: ErrResourceExhausted"]
+    J -- Yes --> OK["Return Decision + Pending Lease"]

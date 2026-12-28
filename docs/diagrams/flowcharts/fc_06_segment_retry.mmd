@@ -1,0 +1,10 @@
+flowchart TD
+    A["Segment Failure (AttemptID)"] --> B{"Error retryable?"}
+    B -- No --> T["Terminal: fail transfer"]
+    B -- Yes --> C{"retry_count < maxRetries?"}
+    C -- No --> T
+    C -- Yes --> D["Capped exponential backoff (ctx aware)"]
+    D --> E{"ctx canceled?"}
+    E -- Yes --> CX["Abort cleanly (no ACK)"]
+    E -- No --> F["Return segment to PENDING"]
+    F --> G["Assign surviving leased path (AttemptID+1)"]

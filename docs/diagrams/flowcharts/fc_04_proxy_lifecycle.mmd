@@ -1,0 +1,15 @@
+flowchart TD
+    A["Inbound Loopback TCP"] --> B{"Session cap & handshake OK?"}
+    B -- No --> X["Close cleanly"]
+    B -- Yes --> C{"Auth valid (if enabled)?"}
+    C -- No --> X
+    C -- Yes --> D{"CMD == CONNECT (0x01)?"}
+    D -- No --> R7["Reply 0x07 (unsupported)"]
+    D -- Yes --> E{"Self-dial / dest allowed?"}
+    E -- No --> R2["Reply 0x02 (not allowed)"]
+    E -- Yes --> F["Allocate lease (profile from port)"]
+    F --> G["Scoped Dial (fc_03)"]
+    G --> H{"Connected?"}
+    H -- No --> RE["Reply RFC 1928 err + Release lease"]
+    H -- Yes --> I["Reply 0x00 + Relay + Half-Close"]
+    I --> J["Release lease (idempotent)"]

@@ -1,0 +1,18 @@
+sequenceDiagram
+    participant App as MOD-01 Startup
+    participant TM as MOD-14 Manager
+    participant DB as MOD-20 Store
+    participant FS as MOD-19 StagedFS
+
+    App->>TM: ReconcileIncomplete(role)
+    TM->>DB: LoadIncomplete() (PENDING/ACTIVE/VERIFYING)
+    loop Each incomplete transfer
+        TM->>FS: Check temp file presence, size & segment hashes
+        alt DB vs temp mismatch or missing sync
+            TM->>DB: Demote unverified segments -> pending
+            TM->>DB: Transition -> PAUSED / INTERRUPTED
+        else VERIFYING & final SHA-256 matches
+            TM->>FS: Atomic PublishFinal (if needed)
+            TM->>DB: Commit COMPLETED + durable_complete_at
+        end
+    end

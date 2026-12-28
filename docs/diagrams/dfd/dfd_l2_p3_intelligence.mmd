@@ -1,0 +1,13 @@
+flowchart LR
+    OS["E3: OS Counters"] -->|"F-05"| P31(("P3.1<br/>Counter Collector"))
+    P31 --> P32(("P3.2<br/>Monotonic Rate Calc"))
+    REG["F-16 Registry"] --> P33(("P3.3<br/>Active Probe Scheduler"))
+    P33 -->|"F-08"| E4["E4: Probe Targets"]
+    E4 -->|"F-07"| P34(("P3.4<br/>Metric Normalizer"))
+    P32 --> P35(("P3.5<br/>Health Evaluator"))
+    P34 --> P35
+    P35 -->|"F-17"| OUT["To P4, P7, P9"]
+    P32 --> P36(("P3.6<br/>Rollup Aggregator"))
+    P34 --> P36
+    P35 --> P36
+    P36 -->|"F-18 lossy"| P8["To P8 / D3"]

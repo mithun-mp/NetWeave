@@ -1,0 +1,16 @@
+flowchart TD
+    A["Start Transfer"] --> B["Auth PeerID + Build Manifest"]
+    B --> Z{"total_size_bytes == 0?"}
+    Z -- Yes --> V["VERIFYING (empty SHA-256)"]
+    Z -- No --> C["Persist PENDING + segments"]
+    C --> D["ACTIVE: Shared Leases + Workers"]
+    D --> E{"User pause / 0 uplinks?"}
+    E -- Yes --> P["PAUSED (checkpoint saved)"]
+    E -- No --> F{"All segs durable-ACKed?"}
+    F -- Yes --> V
+    F -- No --> G{"Fatal error / retries exhausted?"}
+    G -- Yes --> FL["FAILED (resumable if intact)"]
+    G -- No --> D
+    V --> H{"Full SHA-256 match?"}
+    H -- Yes --> OK["Atomic Publish + COMPLETED"]
+    H -- No --> FL

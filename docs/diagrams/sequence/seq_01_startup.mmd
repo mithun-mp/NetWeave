@@ -1,0 +1,21 @@
+sequenceDiagram
+    participant App as MOD-01 Lifecycle
+    participant Cfg as MOD-02 Config
+    participant DB as MOD-20 Store
+    participant NIE as MOD-04 Registry
+    participant TOE as MOD-11 SOCKS5
+    participant MTE as MOD-14 Transfer
+    participant UI as MOD-23 Bridge
+
+    App->>DB: Open(role="desktop", sync=FULL)
+    DB->>DB: SELECT sqlite_version() (>= 3.51.3)
+    DB->>DB: Verify schema.role & checksums
+    alt Role mismatch or corrupt
+        DB-->>App: ErrDatabase (halt safely)
+    else OK
+        App->>Cfg: Load & validate config + PolicyRev
+        App->>NIE: Start initial discovery
+        App->>TOE: Bind 3 loopback listeners
+        App->>MTE: Reconcile incomplete transfers
+        App->>UI: Attach Wails bridge (Ready)
+    end

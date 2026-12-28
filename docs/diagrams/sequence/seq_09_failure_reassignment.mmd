@@ -1,0 +1,17 @@
+sequenceDiagram
+    participant W1 as Worker Path A
+    participant RP as MOD-18 RetryPolicy
+    participant Pl as MOD-15 Planner
+    participant RL as MOD-10 Ledger
+    participant W2 as Worker Path B
+
+    W1--xW1: Link drop / segment deadline timeout
+    W1->>RL: Release(leaseA)
+    W1->>RP: OnFailure(Seg #0, Attempt=1, ErrTimeout)
+    alt Retries exhausted
+        RP-->>Pl: Mark transfer FAILED (resumable)
+    else Retry allowed
+        RP-->>Pl: Backoff + re-queue Seg #0
+        Pl->>W2: Dispatch Seg #0 (Attempt=2, leaseB)
+        Note over W1,W2: Late ACK from Attempt=1 handled idempotently
+    end

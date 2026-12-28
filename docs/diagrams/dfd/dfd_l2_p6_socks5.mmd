@@ -1,0 +1,13 @@
+flowchart LR
+    E2["E2: SOCKS5 Client"] -->|"F-03"| P61(("P6.1<br/>Loopback Listeners<br/>10801-10803 ex."))
+    P61 --> P62(("P6.2<br/>Handshake & Opt Auth"))
+    P62 --> P63(("P6.3<br/>Cmd & Dest Validator"))
+    P63 --> P64(("P6.4<br/>Profile & Lease Client"))
+    P64 -->|"F-19"| P4["To P4"]
+    P4 -->|"F-21"| P64
+    P64 --> P65(("P6.5<br/>Scoped Dial"))
+    P65 <-->|"F-23"| P5["P5"]
+    P65 --> P66(("P6.6<br/>Bidirectional Relay<br/>& Lease Release"))
+    P66 -->|"F-04"| E2
+    P66 -->|"F-10"| E5["E5: Remote Dest"]
+    E5 -->|"F-09"| P66

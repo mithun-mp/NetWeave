@@ -1,0 +1,11 @@
+flowchart TD
+    A["Startup: Load Incomplete Transfers"] --> B{"role == sender?"}
+    B -- Yes --> C{"Source size & mtime unchanged?"}
+    C -- No --> FL["Mark FAILED (source modified)"]
+    C -- Yes --> D["Mark PAUSED (skip durable ACKed)"]
+    B -- No --> E{"Staged temp exists?"}
+    E -- No --> F["Demote all unverified segs -> pending"]
+    E -- Yes --> G["Re-verify temp offsets vs manifest"]
+    G --> H{"Transfer state == VERIFYING?"}
+    H -- Yes --> I["Check full SHA-256 -> publish or fail"]
+    H -- No --> J["Demote mismatched -> pending; mark PAUSED"]

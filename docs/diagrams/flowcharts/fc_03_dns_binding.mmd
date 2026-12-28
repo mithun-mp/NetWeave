@@ -1,0 +1,15 @@
+flowchart TD
+    A["DialContext(path, ep, strict)"] --> B{"InterfaceGeneration current?"}
+    B -- No --> S["ErrStaleInterface"]
+    B -- Yes --> C{"Domain name (ATYP=0x03)?"}
+    C -- Yes --> D["Scoped DNS (label bound vs os-fallback)"]
+    D --> E{"DNS ok?"}
+    E -- No --> DF["ErrDNSFailure"]
+    E -- Yes --> F["Select explicit tcp4 / tcp6"]
+    C -- No --> F
+    F --> G["Fresh socket + IP_UNICAST_IF / SO_BINDTODEVICE"]
+    G --> H{"connect() ok?"}
+    H -- Yes --> OK["Activate lease; return net.Conn"]
+    H -- No --> I{"strict=true?"}
+    I -- Yes --> BF["ErrBindFailed (no fallback)"]
+    I -- No --> FB["Return err for policy-allowed fallback"]

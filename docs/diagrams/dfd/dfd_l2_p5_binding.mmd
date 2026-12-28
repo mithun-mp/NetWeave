@@ -1,0 +1,10 @@
+flowchart LR
+    IN["F-21 Leased PathRef"] --> P51(("P5.1<br/>Gen & Policy Guard"))
+    P51 --> P52(("P5.2<br/>Scoped DNS Resolver"))
+    P52 -->|"F-06 DNS"| E3["E3: OS Net Stack"]
+    E3 -->|"F-05 DNS"| P52
+    P52 --> P53(("P5.3<br/>Family Selector<br/>tcp4/tcp6"))
+    P53 --> P54(("P5.4<br/>Bound Socket Dialer"))
+    P54 -->|"F-06 Dial"| E3
+    P54 --> P55(("P5.5<br/>Lease Activator &<br/>Error Translator"))
+    P55 -->|"F-23"| OUT["To P6 / P7"]

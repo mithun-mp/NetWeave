@@ -1,0 +1,18 @@
+sequenceDiagram
+    participant S as Sender (MOD-14/15)
+    participant DBs as Sender DB (MOD-20)
+    participant Rx as Receiver (MOD-16/21)
+    participant FS as Staged FS (MOD-19)
+    participant DBr as Receiver DB (MOD-20)
+
+    S->>S: Stream BuildManifest (size, mtime, SHA-256)
+    S->>DBs: CreateTransferWithSegments tx
+    S->>Rx: TLS 1.3 Connect + Auth (PeerID)
+    Rx->>Rx: Check PeerID, revocation, quota, root confinement
+    alt Auth or quota or traversal fail
+        Rx-->>S: ErrAuthFailure / ErrPolicyRejected / ErrStorageExhausted
+    else Authorized
+        Rx->>FS: OpenOrCreate temp (O_CREATE|O_EXCL, 0600, no symlink/reparse)
+        Rx->>DBr: CreateTransferWithSegments tx (FULL)
+        Rx-->>S: Transfer Ready
+    end

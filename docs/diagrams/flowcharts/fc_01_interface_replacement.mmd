@@ -1,0 +1,15 @@
+flowchart TD
+    S["OS Snapshot / Hot-Plug Event"] --> C{"Native call ok?"}
+    C -- No --> E["Return err / go-only warning"]
+    C -- Yes --> N["Normalize MTU sentinel & tri-state GW"]
+    N --> K{"Npcap loopback / virtual / tunnel?"}
+    K -- Yes --> V["Classify non-physical; ineligible"]
+    K -- No --> M{"Name/MAC/Index conflict?"}
+    M -- Yes --> U["Mark conflict + uncertain; ineligible"]
+    M -- No --> G{"Known host identity?"}
+    G -- Yes --> G1["Keep hw_id; bump Gen if state changed"]
+    G -- No --> G2["New identity + Gen=1; soft-retire old"]
+    G1 --> PUB["Publish deep-copied RegistrySnapshot"]
+    G2 --> PUB
+    V --> PUB
+    U --> PUB

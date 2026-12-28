@@ -1,0 +1,20 @@
+sequenceDiagram
+    participant R as MOD-04 Registry
+    participant T as MOD-05 Telemetry
+    participant P as MOD-06 Probes
+    participant H as MOD-07 Health
+    participant DB as MOD-20 Store (lossy)
+    participant UI as MOD-23 Bridge
+
+    par Passive 1s Tick
+        T->>R: Snapshot()
+        T->>T: Monotonic delta (reset -> null)
+    and Bounded Active Probes
+        P->>R: Eligible paths
+        P->>P: Bound probe (strict timeout)
+    end
+    T->>H: Latest counter rates
+    P->>H: RTT, jitter, loss samples
+    H->>H: Hysteresis check + decay
+    H-->>UI: Coalesced HealthSnapshot
+    H-->>DB: EnqueueTelemetry(rollup) [drop if full]

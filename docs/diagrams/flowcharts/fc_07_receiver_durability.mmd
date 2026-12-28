@@ -1,0 +1,14 @@
+flowchart TD
+    A["Receive Segment Bytes"] --> B{"Transfer canceled?"}
+    B -- Yes --> IG["Ignore safely"]
+    B -- No --> C{"SHA-256 matches expected?"}
+    C -- No --> NK["NACK ErrIntegrityFailure"]
+    C -- Yes --> D{"Already durable in DB?"}
+    D -- Yes --> DUP["Idempotent ACK (no double-count)"]
+    D -- No --> E["WriteAt staged temp + fsync"]
+    E --> F{"fsync ok?"}
+    F -- No --> W1["Withhold ACK + error"]
+    F -- Yes --> G["SQLite FULL commit (segment+totals)"]
+    G --> H{"Commit ok?"}
+    H -- No --> W2["Rollback; withhold ACK"]
+    H -- Yes --> OK["Send Durable ACK"]

@@ -1,0 +1,24 @@
+sequenceDiagram
+    participant C as Caller (SOCKS5 / Transfer)
+    participant WC as MOD-08 Classifier
+    participant AL as MOD-09 Allocator
+    participant RL as MOD-10 Ledger
+    participant H as MOD-07 Health
+
+    C->>WC: Classify(WorkloadRequest)
+    WC-->>C: WorkloadProfile (no DPI)
+    C->>AL: SelectAndReserve(req)
+    AL->>H: Read immutable HealthSnapshot
+    AL->>AL: Filter deny, metered, uncertain
+    alt No eligible path
+        AL-->>C: ErrNoEligiblePath
+    else Candidate found
+        AL->>RL: Reserve(path, wl, PolicyRev, TTL)
+        alt Slots full
+            RL-->>AL: ErrResourceExhausted
+            AL-->>C: ErrResourceExhausted
+        else Granted
+            RL-->>AL: Pending ReservationLease
+            AL-->>C: Decision + Lease + FallbackList
+        end
+    end

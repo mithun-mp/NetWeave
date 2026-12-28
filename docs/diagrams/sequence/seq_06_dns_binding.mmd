@@ -1,0 +1,29 @@
+sequenceDiagram
+    participant C as Caller
+    participant D as MOD-13 PathDialer
+    participant R as MOD-04 Registry
+    participant DNS as MOD-12 ScopedDNS
+    participant OS as Host OS Socket
+
+    C->>D: DialContext(ctx, path, ep, strict)
+    D->>R: Lookup(path.ID, path.Gen)
+    alt Stale InterfaceGeneration
+        R-->>D: ErrStaleInterface
+        D-->>C: Abort (no dial)
+    else Current
+        opt Domain name (ATYP=0x03)
+            D->>DNS: Resolve(ctx, path, host, family)
+            DNS-->>D: IP + mode (bound | os-fallback)
+        end
+        D->>OS: Fresh socket + IP_UNICAST_IF / SO_BINDTODEVICE
+        D->>OS: connect(ctx)
+        alt Dial error
+            alt strict=true
+                D-->>C: ErrBindFailed (no fallback)
+            else AllowFallback
+                D-->>C: Return err for next allowed path
+            end
+        else Success
+            D-->>C: net.Conn + DialMetadata
+        end
+    end

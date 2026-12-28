@@ -1,0 +1,18 @@
+sequenceDiagram
+    participant OS as Host OS (Win/Linux)
+    participant D as MOD-03 Discovery
+    participant R as MOD-04 Registry
+    participant TOE as MOD-10 Ledger
+    participant UI as MOD-23 Bridge
+
+    OS-->>R: Hot-plug event (or fallback poll)
+    R->>D: Discover(ctx)
+    D-->>R: Raw std + native (sentinel normalized)
+    alt Identity conflict or Npcap loopback
+        R->>R: Mark uncertain / exclude from physical
+    else Valid physical interface
+        R->>R: Assign/update InterfaceGeneration (Gen+1)
+    end
+    R->>R: Publish deep-copied snapshot
+    R-->>UI: Coalesced wake (buf=1)
+    R-->>TOE: RevokeStale pending leases on removed Gen

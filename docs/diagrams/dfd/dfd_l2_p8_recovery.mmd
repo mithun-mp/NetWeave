@@ -1,0 +1,9 @@
+flowchart LR
+    F18["F-18 Lossy Rollups"] --> P81(("P8.1<br/>Priority Queue &<br/>Fair Scheduler"))
+    F24["F-24 Critical Checkpoints"] --> P81
+    F15["F-15 Config/Policy"] --> P81
+    P81 --> P82(("P8.2<br/>Serialized SQLite<br/>Writer FULL"))
+    P82 --> DB[("D1-D6 SQLite WAL")]
+    DB --> P83(("P8.3<br/>Startup Recovery<br/>& Reconciliation"))
+    P83 -->|"F-26"| OUT["To P1, P2, P7, P9"]
+    P84(("P8.4<br/>WAL Checkpoint &<br/>Retention Pruner")) <--> DB

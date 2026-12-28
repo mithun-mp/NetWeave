@@ -1,0 +1,23 @@
+sequenceDiagram
+    participant App as SOCKS5 Client
+    participant P6 as MOD-11 Proxy
+    participant AL as MOD-09/10 Allocator
+    participant P5 as MOD-13 Dialer
+    participant Dest as Remote Dest
+
+    App->>P6: Connect (10801/10802/10803 ex.)
+    P6->>P6: Session cap & handshake deadline
+    alt Non-CONNECT (BIND/UDP)
+        P6-->>App: Reply 0x07 (unsupported)
+    else Self-referential / denied dest
+        P6-->>App: Reply 0x02 (not allowed)
+    else Valid CONNECT
+        P6->>AL: SelectAndReserve(profile)
+        P6->>P5: DialContext(path, ep, strict)
+        alt Connected
+            P6->>AL: Activate(leaseID)
+            P6-->>App: Reply 0x00 (succeeded)
+            App<<-->>Dest: Bidirectional TCP relay
+        end
+        P6->>AL: Release(leaseID) [idempotent]
+    end

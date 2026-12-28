@@ -1,0 +1,18 @@
+sequenceDiagram
+    participant UI as User / MOD-23
+    participant TM as MOD-14 Manager
+    participant W as Workers (MOD-16)
+    participant RL as MOD-10 Ledger
+    participant DB as MOD-20 Store
+
+    UI->>TM: Pause(transferID)
+    TM->>W: Cancel worker ctx & drain
+    TM->>RL: Release all leases
+    TM->>DB: Commit state=PAUSED (FULL)
+    UI->>TM: Resume(transferID)
+    TM->>TM: Check source mtime & size unchanged
+    TM->>DB: Load non-ACKed segments only
+    TM->>W: Dispatch remaining segments
+    UI->>TM: Cancel(transferID)
+    TM->>W: Abort ctx & release leases
+    TM->>DB: Commit state=CANCELLED
