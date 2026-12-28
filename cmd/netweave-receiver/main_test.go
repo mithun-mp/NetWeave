@@ -71,6 +71,18 @@ func TestRun(t *testing.T) {
 			wantErrParts: []string{"ErrInvalidConfig", "INVALID_STAGING_SUBDIR"},
 		},
 		{
+			name:         "check-db disposable receiver",
+			args:         []string{"--check-db"},
+			wantCode:     0,
+			wantOutParts: []string{"database check passed", `"role":"receiver"`, `"table_count":6`, `"integrity_ok":true`},
+		},
+		{
+			name:         "check-db missing explicit path fails",
+			args:         []string{"--check-db", "--db-path", filepath.Join(tmp, "missing.db")},
+			wantCode:     1,
+			wantErrParts: []string{"DB_NOT_FOUND"},
+		},
+		{
 			name:         "unknown flag",
 			args:         []string{"--bogus"},
 			wantCode:     2,

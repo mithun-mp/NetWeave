@@ -2,7 +2,7 @@
 
 Desktop-first, hardware-independent, workload-aware multi-interface network orchestration and adaptive data transmission platform.
 
-> **Project Status (Phase 02.3 — Configuration & Diagnostics):** Design baselines are frozen (`d01d23c`), and Phase `02.1`/`02.2` is published (`581bf78`). Active foundation code includes CLI entrypoints (`cmd/netweave-desktop`, `cmd/netweave-receiver`, `v0.1.0-dev` with `--check-config`), stdlib-only domain foundation (`internal/domain`), deterministic segment planner (`internal/transfer`), typed configuration management (`internal/app`), and redacted JSON structured diagnostics (`internal/diag`). Read-only interface discovery experiment **`P01`** remains retained and untouched. SQLite persistence, application lifecycle orchestration, networking, SOCKS5, TLS 1.3 receiver, and desktop UI are **not yet implemented**. `v0.1.0` has **not** been released yet.
+> **Project Status (Phase 02.4 — SQLite Persistence Foundation):** Design baselines are frozen (`d01d23c`), Phase `02.1`/`02.2` (`581bf78`) and Phase `02.3` (`cbf7530`) are published. Active foundation code includes CLI entrypoints (`--check-config`, `--check-db`, `v0.1.0-dev`), stdlib-only `internal/domain`, deterministic segment planner (`internal/transfer`), typed configuration & bootstrap management (`internal/app`), redacted JSON diagnostics (`internal/diag`), and SQLite persistence/migrations (`internal/store` via `modernc.org/sqlite v1.64.0`). Read-only interface discovery experiment **`P01`** remains retained and untouched. Full lifecycle orchestration, networking, SOCKS5, TLS 1.3 receiver, and desktop UI are **not yet implemented**. `v0.1.0` has **not** been released yet.
 
 ## Product Objectives (Hardware-Independent)
 
@@ -24,7 +24,8 @@ Desktop-first, hardware-independent, workload-aware multi-interface network orch
 | Segment planner (`internal/transfer`) | **Implemented (pure logic)** | Overflow-safe `O(1)` planning (`1 MiB` default, `16 GiB` / `65,536` limits, `ATV-14`/`15`); no wire/TLS engine yet |
 | Configuration management (`internal/app`) | **Implemented (Phase 02.3)** | Typed `Config`/`ConfigPatch`, `MC-05` precedence, strict JSON loader, cross-field validation, atomic `ConfigManager`; no SQLite prefs or lifecycle yet |
 | Structured diagnostics (`internal/diag`) | **Implemented (Phase 02.3)** | `log/slog` JSON logger, UTC timestamps, correlation IDs, recursive key-based redaction, safe `ErrorInfo` attributes |
-| Remaining production modules (`store`, `platform`, `netintel`, `orchestrator`, UI) | **Not yet implemented** | Scheduled in Phases `02.4`–`09` per [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md) |
+| SQLite persistence (`internal/store`) | **Implemented (Phase 02.4)** | `modernc.org/sqlite v1.64.0` (verified patched SQLite `>= 3.51.3`), embedded split migrations (`6` core / `10` desktop tables), bounded serialized writer, repos, WAL `PASSIVE` checkpoint & retention |
+| Remaining production modules (`platform`, `netintel`, `orchestrator`, UI) | **Not yet implemented** | Scheduled in Phases `02.5`–`09` per [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md) |
 
 ## Current vs. Proposed Technical Stack
 
@@ -65,8 +66,10 @@ go test -race -count=1 ./...
 go build ./...
 go run ./cmd/netweave-desktop --version
 go run ./cmd/netweave-desktop --check-config
+go run ./cmd/netweave-desktop --check-db
 go run ./cmd/netweave-receiver --version
 go run ./cmd/netweave-receiver --check-config
+go run ./cmd/netweave-receiver --check-db
 go run ./experiments/p01_interface_identification
 go run ./experiments/p01_interface_identification --json
 ```

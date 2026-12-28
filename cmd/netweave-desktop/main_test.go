@@ -81,6 +81,18 @@ func TestRun(t *testing.T) {
 			wantOutParts: []string{"configuration valid"},
 		},
 		{
+			name:         "check-db disposable desktop",
+			args:         []string{"--check-db"},
+			wantCode:     0,
+			wantOutParts: []string{"database check passed", `"role":"desktop"`, `"table_count":10`, `"integrity_ok":true`},
+		},
+		{
+			name:         "check-db missing explicit path fails",
+			args:         []string{"--check-db", "--db-path", filepath.Join(tmp, "missing.db")},
+			wantCode:     1,
+			wantErrParts: []string{"DB_NOT_FOUND"},
+		},
+		{
 			name:         "unknown flag",
 			args:         []string{"--bogus"},
 			wantCode:     2,
