@@ -1,0 +1,26 @@
+flowchart LR
+    subgraph Local["Sender Host (Unprivileged User)"]
+        Apps["Browser / curl / CLI<br/>(Explicit Opt-In)"]
+        Desk["netweave-desktop<br/>(Loopback SOCKS5: 10801-10803)"]
+        U1["Uplink A (Wi-Fi)"]
+        U2["Uplink B (USB Tether / Ethernet)"]
+        DB["SQLite WAL<br/>(Per-User App Data)"]
+        Apps -->|"Loopback TCP"| Desk
+        Desk --> DB
+        Desk -->|"Bound Socket A"| U1
+        Desk -->|"Bound Socket B"| U2
+    end
+
+    subgraph Net["Access Networks (NAT / CGNAT Risk)"]
+        ISP1["ISP / Router A"]
+        ISP2["ISP / Cellular B"]
+    end
+
+    subgraph Peer["Controlled Receiver Host"]
+        Rcv["netweave-receiver<br/>(Headless TLS 1.3 + Auth)"]
+        Root["Confined Output Root<br/>(+ Temp Staging)"]
+        Rcv --> Root
+    end
+
+    U1 --> ISP1 -->|"Direct Reachability Req"| Rcv
+    U2 --> ISP2 -->|"Direct Reachability Req"| Rcv

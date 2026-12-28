@@ -1,0 +1,16 @@
+flowchart TB
+    User["User / Local Applications"]
+    subgraph Host["Local Host (Windows 10/11 or Native Linux / Kali — Unprivileged)"]
+        Desktop["NetWeave Desktop<br/>(Go Modular Monolith + Wails v3 + Svelte 5)"]
+    end
+    subgraph Remote["Controlled Remote Peer"]
+        Receiver["netweave-receiver<br/>(Headless Go TLS 1.3 Executable)"]
+    end
+    Internet["Target Servers / Internet"]
+    OSNet["Host OS Network Stack<br/>(Wi-Fi, Ethernet, USB Tether)"]
+
+    User -->|"Dashboard & controls"| Desktop
+    User -->|"Explicit SOCKS5 TCP CONNECT<br/>(10801 / 10802 / 10803 examples)"| Desktop
+    Desktop <-->|"Interface-bound sockets<br/>(no route/firewall edits)"| OSNet
+    OSNet <-->|"TLS 1.3 multipath segments"| Receiver
+    OSNet <-->|"Proxied TCP flows"| Internet

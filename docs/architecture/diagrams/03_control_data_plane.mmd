@@ -1,0 +1,28 @@
+flowchart TB
+    subgraph CP["Control Plane (Domain-Owned Snapshots)"]
+        App["internal/app<br/>Lifecycle & Config"]
+        NIE["internal/netintel<br/>Registry+Gen, Probes, Health"]
+        Alloc["internal/orchestrator<br/>Shared Allocator & ReservationLedger"]
+    end
+
+    subgraph DP["Data Plane (Payload Movement)"]
+        Proxy["3x SOCKS5 TCP CONNECT<br/>(Loopback, Self-Dial Guard)"]
+        Workers["internal/transfer<br/>Segment Planner & TLS 1.3 Workers"]
+        Bind["internal/platform<br/>Bound Socket & Scoped DNS"]
+    end
+
+    subgraph PP["Persistence Plane"]
+        DB["internal/store<br/>Desktop SQLite WAL"]
+    end
+
+    NIE -->|"Immutable snapshot + Gen"| Alloc
+    NIE -->|"Immutable snapshot + Gen"| Workers
+    Alloc -->|"Decision + Lease + PolicyRev"| Proxy
+    Alloc -->|"Path Lease + PolicyRev"| Workers
+    Proxy -->|"Strict / authorized dial"| Bind
+    Workers -->|"Per-path bound dial (AttemptID)"| Bind
+    App -->|"Commands / Config"| Alloc
+    App -->|"Start / Pause / Cancel"| Workers
+    NIE -.->|"Bounded conflated writes"| DB
+    Workers -->|"Durable checkpoints"| DB
+    App <-->|"Config / Policies"| DB

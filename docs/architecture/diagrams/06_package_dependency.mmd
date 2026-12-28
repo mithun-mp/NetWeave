@@ -1,0 +1,38 @@
+flowchart TB
+    Desk["cmd/netweave-desktop<br/>(Composition Root 1)"]
+    Rcv["cmd/netweave-receiver<br/>(Composition Root 2)"]
+
+    Desk --> App["internal/app"]
+    Desk --> NIE["internal/netintel"]
+    Desk --> Orch["internal/orchestrator"]
+    Desk --> Transfer["internal/transfer"]
+    Desk --> Plat["internal/platform"]
+    Desk --> Store["internal/store"]
+    Desk --> Diag["internal/diag"]
+    Desk --> Sec["internal/security"]
+    Desk --> Dom["internal/domain"]
+
+    Rcv --> Transfer
+    Rcv --> Store
+    Rcv --> Diag
+    Rcv --> Sec
+    Rcv --> Dom
+
+    App --> Diag
+    App --> Sec
+    App --> Dom
+    NIE --> Diag
+    NIE --> Dom
+    Orch --> Diag
+    Orch --> Sec
+    Orch --> Dom
+    Transfer --> Diag
+    Transfer --> Sec
+    Transfer --> Dom
+    Plat --> Sec
+    Plat --> Dom
+    Store --> Sec
+    Store --> Dom
+    Diag --> Sec
+    Diag --> Dom
+    Sec --> Dom

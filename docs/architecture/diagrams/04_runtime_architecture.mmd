@@ -1,0 +1,19 @@
+sequenceDiagram
+    participant OS as Host OS (Win/Linux)
+    participant NIE as internal/netintel (Owner)
+    participant TOE as internal/orchestrator (Owner)
+    participant MTE as internal/transfer (Owner)
+    participant DB as internal/store (SQLite)
+    participant UI as Wails UI
+
+    OS-->>NIE: Hot-plug event / 1s counter tick
+    NIE->>NIE: Bump InterfaceGeneration, copy-on-publish
+    NIE-->>UI: Coalesced notify (re-read latest snapshot)
+    NIE-->>DB: Conflated summary (bounded queue)
+    UI->>TOE: SOCKS5 CONNECT (10801/10802/10803)
+    TOE->>NIE: Read latest immutable snapshot
+    TOE->>TOE: Admit & reserve lease (PolicyRevision)
+    TOE->>OS: Validate gen & dial bound socket / DNS
+    MTE->>TOE: Request/release path leases (shared authority)
+    MTE->>DB: Priority checkpoint tx (no nested conn)
+    MTE-->>UI: Progress snapshot (ACKed after persist)

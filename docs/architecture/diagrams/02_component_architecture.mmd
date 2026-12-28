@@ -1,0 +1,45 @@
+flowchart TB
+    subgraph PRES["Presentation Layer (cmd/netweave-desktop · desktop/)"]
+        UI["Svelte 5 UI (ECharts · Plain JS)"]
+        Bridge["Wails v3 Bridge & Composition Root"]
+        UI <-->|"RPC / conflated DTOs"| Bridge
+    end
+
+    subgraph APP["Coordination (internal/app)"]
+        Life["Lifecycle & ConfigManager"]
+        Coord["ServiceCoordinator & Commands"]
+        Coord <--> Life
+    end
+
+    subgraph ENGINES["Core Engines (Domain-Owned Immutable Snapshots)"]
+        NIE["Network Intelligence (internal/netintel)<br/>DHIM · Registry+Gen · Probes · Health"]
+        TOE["Traffic Orchestration (internal/orchestrator)<br/>Shared Allocator · ReservationLedger · 3x SOCKS5"]
+        MTE["Multipath Transfer (internal/transfer)<br/>Segment Planner · Workers · Recovery · SHA-256"]
+    end
+
+    subgraph INFRA["Infrastructure (Wired via Consumer-Owned Interfaces)"]
+        Dom["internal/domain (stdlib only)"]
+        Plat["internal/platform (Win / Linux / DNS)"]
+        Store["internal/store (Desktop SQLite WAL)"]
+        Sec["internal/security (TLS 1.3 · Auth · Confinement)"]
+        Diag["internal/diag (slog · Export · Timeline)"]
+    end
+
+    subgraph RCV["Headless Receiver Root (cmd/netweave-receiver)"]
+        Rx["transfer(rx) + store(rx DB) + security + diag"]
+    end
+
+    Bridge <-->|"Commands / read snapshots"| Coord
+    Coord --> NIE
+    Coord --> TOE
+    Coord --> MTE
+    NIE -.->|"Immutable path snapshot"| TOE
+    NIE -.->|"Immutable path snapshot"| MTE
+    MTE -->|"Request/release lease"| TOE
+    NIE --> Plat
+    TOE --> Plat
+    MTE --> Plat
+    NIE -.->|"Conflated writes"| Store
+    MTE -->|"Durable checkpoints"| Store
+    Coord <-->|"Config / Policy"| Store
+    MTE <-->|"TLS 1.3 + Auth + 5-State ACK"| Rx
