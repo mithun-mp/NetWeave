@@ -61,6 +61,7 @@ Every task in Phase `02` is **100% hardware-independent** (no second uplink, no 
 
 ---
 
-## 5. Immediate Next Authorized Step (Upon User Approval)
+## 5. Phase 02 Status & Immediate Next Authorized Step
 
-**Do NOT write production Go code until authorized.** The next step after design freeze review is **`Phase 02.1 — Scaffolding & Dependencies`**.
+- **Phase `02.1`–`02.7` (`NetWeave Core v0.1.0` Foundation):** **COMPLETE & ACCEPTED** (code commit `b5addd1`; CI run [`52448938866`](https://github.com/mithun-mp/NetWeave/actions/runs/52448938866) green on `windows-2022` & `ubuntu-24.04`; see [CORE_ACCEPTANCE_REPORT.md](CORE_ACCEPTANCE_REPORT.md)). Version remains `v0.1.0-dev` (no release tag created).
+- **Next authorized phase (pending explicit approval):** **`Phase 03.1 — Production Interface Discovery & Registry`** (hardware-independent core + OS providers + test doubles; `P02`–`P04` remain open physical gates).

@@ -56,21 +56,21 @@
 | `FR-UI-04` | UI | Must | `AC-17` | `Ph2-D` | E2E UI test | `DESIGN` |
 | `FR-UI-05` | UI | Should | `AC-17` | `Ph2-D` | Manual + restart | `DESIGN` |
 | `FR-UI-06` | UI | Must | `AC-17` | `Ph2-D` | Manual inspection | `HISTORICAL` |
-| `FR-PS-01` | PS | Must | `AC-16` | `Ph2-A` | Concurrent stress | `HISTORICAL` |
-| `FR-PS-02` | PS | Must | `AC-16` | `Ph2-A` | Unit + restart | `DESIGN` |
-| `FR-PS-03` | PS | Must | `AC-14`, `AC-16` | `Ph2-C` | Crash/rollback test | `DESIGN` |
-| `FR-PS-04` | PS | Should | `AC-16` | `Ph2-A` | Unit migration test | `DESIGN` |
+| `FR-PS-01` | PS | Must | `AC-16` | `Ph2-A` | Concurrent stress | `PARTIAL` (Core `internal/store` **PASS**) |
+| `FR-PS-02` | PS | Must | `AC-16` | `Ph2-A` | Unit + restart | `PARTIAL` (Core prefs round-trip **PASS**) |
+| `FR-PS-03` | PS | Must | `AC-14`, `AC-16` | `Ph2-C` | Crash/rollback test | `PARTIAL` (Metadata repos **PASS**; file recovery pending) |
+| `FR-PS-04` | PS | Should | `AC-16` | `Ph2-A` | Unit migration test | `PARTIAL` (Split v1/v2 migrations **PASS**) |
 | `FR-SC-01` | SC | Must | `AC-15` | `Ph2-C` | Security neg tests | `DESIGN` |
 | `FR-SC-02` | SC | Must | `AC-09` | `Ph2-B` | Unit + socket check | `DESIGN` |
 | `FR-SC-03` | SC | Must | `AC-15` | `Ph2-C` | Traversal neg tests | `DESIGN` |
 | `FR-SC-04` | SC | Must | `AC-20` | `P01`–`Ph2-D` | Before/after OS diff | `PARTIAL` |
-| `FR-SC-05` | SC | Must | `AC-15` | `Ph2-A`–`D` | Unit + log check | `DESIGN` |
+| `FR-SC-05` | SC | Must | `AC-15` | `Ph2-A`–`D` | Unit + log check | `PARTIAL` (Core redaction **PASS**) |
 | `FR-SC-06` | SC | Must | `AC-07`, `AC-20` | `P01`–`Ph2-D` | Non-admin test | `PARTIAL` |
-| `FR-LC-01` | LC | Must | `AC-18` | `Ph2-A` | Launch test | `DESIGN` |
-| `FR-LC-02` | LC | Must | `AC-18` | `Ph2-A` | Shutdown test | `HISTORICAL` |
-| `FR-LC-03` | LC | Must | `AC-18` | `Ph2-A`–`C` | Leak tests | `DESIGN` |
+| `FR-LC-01` | LC | Must | `AC-18` | `Ph2-A` | Launch test | `PARTIAL` (Backend `--run` **PASS**) |
+| `FR-LC-02` | LC | Must | `AC-18` | `Ph2-A` | Shutdown test | `PARTIAL` (Ubuntu `SIGINT`/`SIGTERM` **PASS**) |
+| `FR-LC-03` | LC | Must | `AC-18` | `Ph2-A`–`C` | Leak tests | `PARTIAL` (Core `-race` **PASS**; full soak pending) |
 | `FR-LC-04` | LC | Must | `AC-14` | `Ph2-C` | Kill-and-restart | `DESIGN` |
-| `FR-DG-01` | DG | Must | `AC-18` | `Ph2-A` | Unit + runtime | `DESIGN` |
+| `FR-DG-01` | DG | Must | `AC-18` | `Ph2-A` | Unit + runtime | `PARTIAL` (`internal/diag` JSON UTC **PASS**) |
 | `FR-DG-02` | DG | Should | `AC-18` | `Ph2-D` | Export inspection | `DESIGN` |
 | `FR-DG-03` | DG | Should | `AC-18` | `Ph2-D` | Unit + UI test | `HISTORICAL` |
 | `FR-DG-04` | DG | Could | `AC-18` | `Ph2-D` | Local self-test | `DESIGN` |
@@ -93,12 +93,12 @@
 | `NFR-07` | Idle Backend Memory (`< 100 MB` RSS, Go-only) | `AC-11`, `AC-19` | `DESIGN TARGET` |
 | `NFR-08` | End-to-End SHA-256 Integrity | `AC-11`, `AC-12`, `AC-13` | `DESIGN TARGET` |
 | `NFR-09` | Transfer Scale Matrix (`10 MB`, `100 MB`, `1 GB`) | `AC-11`, `AC-12` | `DESIGN TARGET` |
-| `NFR-10` | Test Coverage (`>= 80%` core, `>= 70%` non-wrapper overall) | `AC-19` | `DESIGN TARGET` |
-| `NFR-11` | Zero Race Detector Errors | `AC-01`, `AC-19` | `PARTIAL` (`P01` exp `VERIFIED` Win11) |
-| `NFR-12` | Bounded Resources & Backpressure | `AC-09`, `AC-18`, `AC-19` | `DESIGN TARGET` |
+| `NFR-10` | Test Coverage (`>= 80%` core, `>= 70%` non-wrapper overall) | `AC-19` | `PARTIAL` (Core `81.4%` overall) |
+| `NFR-11` | Zero Race Detector Errors | `AC-01`, `AC-19` | `VERIFIED (Core)` (Win2022 + Ubuntu 24.04 CI) |
+| `NFR-12` | Bounded Resources & Backpressure | `AC-09`, `AC-18`, `AC-19` | `PARTIAL` (Writer queues **PASS**) |
 | `NFR-13` | Zero Unauthorized OS Network Modifications | `AC-01`, `AC-06`, `AC-20` | `PARTIAL` (`P01` exp `VERIFIED` Win11) |
-| `NFR-14` | Cross-Platform Buildability & Graceful Degradation | `AC-07` | `PARTIAL` (Windows only) |
-| `NFR-15` | Security & Data Confinement | `AC-15`, `AC-19` | `PARTIAL` (`govulncheck` clean on `P01`) |
+| `NFR-14` | Cross-Platform Buildability & Graceful Degradation | `AC-07` | `PARTIAL` (Core Win2022 + Ubuntu 24.04 CI **PASS**; Kali UI untested) |
+| `NFR-15` | Security & Data Confinement | `AC-15`, `AC-19` | `PARTIAL` (`govulncheck@v1.9.0` clean; custom Win ACL pending) |
 | `NFR-16` | Honest Throughput & Bottleneck Reporting | `AC-05`, `AC-12` | `DESIGN TARGET` |
 
 ---

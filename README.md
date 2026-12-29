@@ -2,7 +2,7 @@
 
 Desktop-first, hardware-independent, workload-aware multi-interface network orchestration and adaptive data transmission platform.
 
-> **Project Status (Phase 02.5 — Application Lifecycle & Database Ownership):** Design baselines are frozen (`d01d23c`), and Phases `02.1`–`02.4` are published (`581bf78`, `cbf7530`, `a802599`). Active foundation code includes CLI entrypoints (`--check-config`, `--check-db`, `--run`, `v0.1.0-dev`), `internal/domain`, `internal/transfer` segment planner, `internal/app` (configuration, bootstrap, `Runner`, maintenance worker, immutable health snapshot), `internal/diag` (redacted JSON logger), and `internal/store` (SQLite `3.54.1` via `modernc.org/sqlite v1.64.0` + OS-enforced exclusive sidecar lockfile via `LockFileEx`/`flock`). Read-only experiment **`P01`** remains retained and untouched. Networking engines, SOCKS5, TLS 1.3 receiver, and desktop UI are **not yet implemented**. `v0.1.0` has **not** been released yet.
+> **Project Status (Core `v0.1.0` Foundation ACCEPTED — `v0.1.0-dev`, No Release Tag Yet):** Design baselines are frozen (`d01d23c`), and **Phase `02.1`–`02.7` is complete and accepted** (code commit `b5addd1`; native CI run [`52448938866`](https://github.com/mithun-mp/NetWeave/actions/runs/52448938866) **PASS** on `windows-2022` & `ubuntu-24.04`; see [`docs/CORE_ACCEPTANCE_REPORT.md`](docs/CORE_ACCEPTANCE_REPORT.md)). Active packages: CLI entrypoints (`--check-config`, `--check-db`, `--run`), `internal/domain`, `internal/transfer` segment planner, `internal/app`, `internal/diag`, and `internal/store` (SQLite `3.54.1` via `modernc.org/sqlite v1.64.0` + `LockFileEx`/`flock` ownership). Read-only experiment **`P01`** remains retained and untouched. Networking engines, SOCKS5, TLS 1.3 receiver, and desktop UI are **not yet implemented** (Phase `03`+).
 
 ## Product Objectives (Hardware-Independent)
 
@@ -89,6 +89,9 @@ Provisional local Go module path: `netweave.local/netweave`.
 
 ## Documentation
 
+- [`docs/CORE_ACCEPTANCE_REPORT.md`](docs/CORE_ACCEPTANCE_REPORT.md) — Core `v0.1.0` foundation acceptance (`CA-01`–`CA-15`, CI evidence, open security/HW gates)
+- [`docs/IMPLEMENTATION_BASELINE.md`](docs/IMPLEMENTATION_BASELINE.md) — Frozen v1 architecture, stack, and constants baseline
+- [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md) — Phases `02`–`09` plan and Phase `02` completion status
 - [`docs/ENVIRONMENT_AUDIT.md`](docs/ENVIRONMENT_AUDIT.md) — Windows host specification and toolchain summary (sanitized)
 - [`docs/DEVELOPMENT_SETUP.md`](docs/DEVELOPMENT_SETUP.md) — Reproducible setup and active `P01` commands (historical `EXP01`–`EXP05` notes retained)
 - [`docs/DEPENDENCY_MATRIX.md`](docs/DEPENDENCY_MATRIX.md) — Active vs. planned/historical dependencies with pinned versions
