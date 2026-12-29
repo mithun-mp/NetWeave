@@ -15,6 +15,7 @@ import (
 
 	"netweave.local/netweave/internal/app"
 	"netweave.local/netweave/internal/diag"
+	"netweave.local/netweave/internal/netintel"
 	"netweave.local/netweave/internal/platform"
 	"netweave.local/netweave/internal/store"
 )
@@ -115,6 +116,77 @@ func run(args []string, stdout, stderr io.Writer, env map[string]string) int {
 	return 0
 }
 
+func toNetIntelObservation(plat string, p platform.InterfaceObservation) netintel.Observation {
+	addrs := make([]netintel.AddressInfo, len(p.Addresses))
+	for i, a := range p.Addresses {
+		addrs[i] = netintel.AddressInfo{
+			IP:        a.IP,
+			Family:    a.Family,
+			PrefixLen: a.PrefixLen,
+			Scope:     a.Scope,
+		}
+	}
+	return netintel.Observation{
+		Platform:           plat,
+		IfIndex:            p.IfIndex,
+		IPv4IfIndex:        p.IPv4IfIndex,
+		IPv6IfIndex:        p.IPv6IfIndex,
+		LUID:               p.LUID,
+		AdapterGUID:        p.AdapterGUID,
+		InterfaceGUID:      p.InterfaceGUID,
+		NetworkGUID:        p.NetworkGUID,
+		Name:               p.Name,
+		FriendlyName:       p.FriendlyName,
+		Description:        p.Description,
+		NativeType:         p.NativeType,
+		TunnelType:         p.TunnelType,
+		AdminState:         p.AdminState,
+		OperState:          p.OperState,
+		Carrier:            p.Carrier,
+		RawMTU:             p.RawMTU,
+		EffectiveMTU:       p.EffectiveMTU,
+		TxLinkSpeedBps:     p.TxLinkSpeedBps,
+		RxLinkSpeedBps:     p.RxLinkSpeedBps,
+		HasGateway:         p.HasGateway,
+		DNSServerCount:     len(p.DNSServers),
+		Addresses:          addrs,
+		MAC:                p.Hints.MAC,
+		PermanentMAC:       p.Hints.PermanentMAC,
+		BusHint:            p.Hints.BusHint,
+		LinkKind:           p.Hints.LinkKind,
+		Driver:             p.Hints.Driver,
+		HasWireless:        p.PreliminaryType == platform.TypeHintWiFi,
+		HardwareFlag:       p.Hints.HardwareFlag,
+		FilterFlag:         p.Hints.FilterFlag,
+		ConnectorPresent:   p.Hints.ConnectorPresent,
+		PhysicalMediumType: p.Hints.PhysicalMediumType,
+		Uncertain:          p.Uncertain,
+		Notes:              p.Notes,
+	}
+}
+
+type classifiedInterfaceSummary struct {
+	platform.RedactedInterfaceSummary
+	Classification netintel.ClassificationResult `json:"classification"`
+	Capabilities   netintel.CapabilitySummary    `json:"capabilities"`
+}
+
+type redactedDuplicateFinding struct {
+	Namespace             string `json:"namespace"`
+	Indices               []int  `json:"indices"`
+	ConflictingAttributes bool   `json:"conflicting_attributes"`
+}
+
+type classifiedDiscoverySummary struct {
+	Platform          string                       `json:"platform"`
+	ObservedAt        time.Time                    `json:"observed_at"`
+	Status            platform.EnumerationStatus   `json:"status"`
+	Count             int                          `json:"count"`
+	Interfaces        []classifiedInterfaceSummary `json:"interfaces"`
+	DuplicateFindings []redactedDuplicateFinding   `json:"duplicate_findings,omitempty"`
+	Warnings          []platform.Warning           `json:"warnings,omitempty"`
+}
+
 func runListInterfaces(stdout, stderr io.Writer, asJSON, showDetails bool) int {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -125,12 +197,64 @@ func runListInterfaces(stdout, stderr io.Writer, asJSON, showDetails bool) int {
 		return 1
 	}
 
+	sum := res.RedactedSummary()
+	obsList := make([]netintel.Observation, len(sum.Interfaces))
+	classified := make([]classifiedInterfaceSummary, len(sum.Interfaces))
+	for i, it := range sum.Interfaces {
+		obs := toNetIntelObservation(res.Platform, res.Interfaces[i])
+		obsList[i] = obs
+		cls := netintel.Classify(obs)
+		capSum := netintel.EvaluateCapabilities(obs, cls)
+		classified[i] = classifiedInterfaceSummary{
+			RedactedInterfaceSummary: it,
+			Classification:           cls,
+			Capabilities:             capSum,
+		}
+	}
+	dups := netintel.DetectDuplicateObservations(obsList)
+	redactedDups := make([]redactedDuplicateFinding, len(dups))
+	for i, d := range dups {
+		redactedDups[i] = redactedDuplicateFinding{
+			Namespace:             d.Namespace,
+			Indices:               d.Indices,
+			ConflictingAttributes: d.ConflictingAttributes,
+		}
+	}
+
 	if asJSON {
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
-		var payload any = res.RedactedSummary()
+		var payload any = classifiedDiscoverySummary{
+			Platform:          sum.Platform,
+			ObservedAt:        sum.ObservedAt,
+			Status:            sum.Status,
+			Count:             sum.Count,
+			Interfaces:        classified,
+			DuplicateFindings: redactedDups,
+			Warnings:          sum.Warnings,
+		}
 		if showDetails {
-			payload = res
+			payload = struct {
+				platform.DiscoveryResult
+				Classifications []netintel.ClassificationResult `json:"classifications"`
+				Capabilities    []netintel.CapabilitySummary    `json:"capabilities"`
+			}{
+				DiscoveryResult: res,
+				Classifications: func() []netintel.ClassificationResult {
+					out := make([]netintel.ClassificationResult, len(classified))
+					for i, c := range classified {
+						out[i] = c.Classification
+					}
+					return out
+				}(),
+				Capabilities: func() []netintel.CapabilitySummary {
+					out := make([]netintel.CapabilitySummary, len(classified))
+					for i, c := range classified {
+						out[i] = c.Capabilities
+					}
+					return out
+				}(),
+			}
 		}
 		if encErr := enc.Encode(payload); encErr != nil {
 			logCheckErr(stderr, "list_interfaces", "failed encoding interface JSON", encErr)
@@ -141,8 +265,7 @@ func runListInterfaces(stdout, stderr io.Writer, asJSON, showDetails bool) int {
 
 	fmt.Fprintf(stdout, "Platform: %s | Status: %s | Observed: %d interfaces | Warnings: %d\n",
 		res.Platform, res.Status, len(res.Interfaces), len(res.Warnings))
-	sum := res.RedactedSummary()
-	for i, it := range sum.Interfaces {
+	for i, it := range classified {
 		mtuStr := "unavailable"
 		if it.EffectiveMTU != nil {
 			mtuStr = fmt.Sprintf("%d", *it.EffectiveMTU)
@@ -159,8 +282,15 @@ func runListInterfaces(stdout, stderr io.Writer, asJSON, showDetails bool) int {
 				gwStr = "absent"
 			}
 		}
-		fmt.Fprintf(stdout, "- [%s] hint=%s native=%s admin=%s oper=%s ipv4=%v ipv6=%v mtu=%s tx_link=%s gw=%s uncertain=%v\n",
-			it.Alias, it.PreliminaryType, it.NativeTypeName, it.AdminState, it.OperState, it.HasIPv4, it.HasIPv6, mtuStr, spdStr, gwStr, it.Uncertain)
+		fmt.Fprintf(stdout, "- [%s] category=%s nature=%s bus=%s conf=%s tether=%s admin=%s oper=%s ipv4=%v ipv6=%v mtu=%s tx_link=%s gw=%s bind_pot=%v bind_ver=%v prelim_op=%v uncertain=%v\n",
+			it.Alias, it.Classification.Category, it.Classification.Nature, it.Classification.Bus,
+			it.Classification.Confidence, it.Classification.Tethering,
+			it.AdminState, it.OperState, it.HasIPv4, it.HasIPv6, mtuStr, spdStr, gwStr,
+			it.Capabilities.BindingPotential, it.Capabilities.BindingVerified, it.Capabilities.PreliminaryOperational,
+			it.Classification.Uncertain)
+		if len(it.Classification.Reasons) > 0 {
+			fmt.Fprintf(stdout, "    reasons=%v\n", it.Classification.Reasons)
+		}
 		if showDetails && i < len(res.Interfaces) {
 			raw := res.Interfaces[i]
 			fmt.Fprintf(stdout, "    ifIndex=%d v6Index=%d addrs=%d gateways=%d dns=%d\n",

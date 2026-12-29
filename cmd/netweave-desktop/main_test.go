@@ -98,13 +98,13 @@ func TestRun(t *testing.T) {
 			name:         "list-interfaces redacted summary",
 			args:         []string{"--list-interfaces"},
 			wantCode:     0,
-			wantOutParts: []string{"Platform:", "Status:", "Observed:"},
+			wantOutParts: []string{"Platform:", "Status:", "Observed:", "category=", "nature=", "bind_ver=false", "prelim_op=", "reasons="},
 		},
 		{
 			name:         "list-interfaces redacted json",
 			args:         []string{"--list-interfaces", "--json"},
 			wantCode:     0,
-			wantOutParts: []string{`"status":`, `"interfaces":`},
+			wantOutParts: []string{`"status":`, `"interfaces":`, `"classification":`, `"capabilities":`, `"binding_verified": false`},
 		},
 		{
 			name:         "unknown flag",

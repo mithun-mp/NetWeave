@@ -225,7 +225,7 @@ func buildWinObservation(aa *windows.IpAdapterAddresses, bufStart, bufEnd uintpt
 		}
 	}
 
-	// Unicast addresses (buffer-bounded, cycle-safe, sockaddr-length-validated traversal).
+	// Unicast addresses (buffer-bounded, cycle-safe, family-specific sockaddr-validated traversal).
 	seenUA := make(map[uintptr]struct{})
 	uaSize := unsafe.Sizeof(windows.IpAdapterUnicastAddress{})
 	for ua, n := aa.FirstUnicastAddress, 0; ua != nil && n < maxWinLinkedListNodes; ua, n = ua.Next, n+1 {
@@ -238,10 +238,11 @@ func buildWinObservation(aa *windows.IpAdapterAddresses, bufStart, bufEnd uintpt
 			break
 		}
 		seenUA[p] = struct{}{}
-		if ua.Address.Sockaddr == nil || ua.Address.SockaddrLength < 16 {
+		ip, saWarn := safeSocketIP(ua.Address, bufStart, bufEnd, friendly)
+		if saWarn != nil {
+			warnings = append(warnings, *saWarn)
 			continue
 		}
-		ip := ua.Address.IP()
 		if ip == nil {
 			continue
 		}
@@ -278,10 +279,12 @@ func buildWinObservation(aa *windows.IpAdapterAddresses, bufStart, bufEnd uintpt
 			break
 		}
 		seenGW[p] = struct{}{}
-		if gw.Address.Sockaddr == nil || gw.Address.SockaddrLength < 16 {
+		ip, saWarn := safeSocketIP(gw.Address, bufStart, bufEnd, friendly)
+		if saWarn != nil {
+			warnings = append(warnings, *saWarn)
 			continue
 		}
-		if ip := gw.Address.IP(); ip != nil {
+		if ip != nil {
 			obs.Gateways = append(obs.Gateways, ip.String())
 		}
 	}
@@ -301,10 +304,12 @@ func buildWinObservation(aa *windows.IpAdapterAddresses, bufStart, bufEnd uintpt
 			break
 		}
 		seenDNS[p] = struct{}{}
-		if dns.Address.Sockaddr == nil || dns.Address.SockaddrLength < 16 {
+		ip, saWarn := safeSocketIP(dns.Address, bufStart, bufEnd, friendly)
+		if saWarn != nil {
+			warnings = append(warnings, *saWarn)
 			continue
 		}
-		if ip := dns.Address.IP(); ip != nil {
+		if ip != nil {
 			obs.DNSServers = append(obs.DNSServers, ip.String())
 		}
 	}
@@ -338,6 +343,67 @@ func buildWinObservation(aa *windows.IpAdapterAddresses, bufStart, bufEnd uintpt
 
 	obs.PreliminaryType = winPreliminaryHint(&obs)
 	return obs, warnings
+}
+
+const (
+	minSockaddrHeaderBytes = 2
+	minSockaddrInet4Bytes  = int32(unsafe.Sizeof(windows.RawSockaddrInet4{}))
+	minSockaddrInet6Bytes  = int32(unsafe.Sizeof(windows.RawSockaddrInet6{}))
+)
+
+// validateSockaddrHeader checks that a SocketAddress pointer and its full SockaddrLength
+// lie strictly within [bufStart, bufEnd) before reading Family (IDN-05).
+func validateSockaddrHeader(saPtr uintptr, saLen int32, bufStart, bufEnd uintptr) error {
+	if saPtr == 0 {
+		return errors.New("nil sockaddr pointer")
+	}
+	if saLen < minSockaddrHeaderBytes {
+		return errors.New("sockaddr length shorter than family header")
+	}
+	if bufEnd < bufStart || saPtr < bufStart || saPtr > bufEnd-uintptr(minSockaddrHeaderBytes) {
+		return errors.New("sockaddr header outside buffer")
+	}
+	if uintptr(saLen) > bufEnd-saPtr {
+		return errors.New("sockaddr length extends past buffer")
+	}
+	return nil
+}
+
+// validateSockaddrFamilyLen verifies complete family-specific struct bounds (16 for AF_INET,
+// 28 for AF_INET6) before calling windows.SocketAddress.IP() (IDN-05).
+func validateSockaddrFamilyLen(family uint16, saLen int32) (bool, error) {
+	switch family {
+	case windows.AF_INET:
+		if saLen < minSockaddrInet4Bytes {
+			return false, fmt.Errorf("AF_INET sockaddr truncated: %d < %d", saLen, minSockaddrInet4Bytes)
+		}
+		return true, nil
+	case windows.AF_INET6:
+		if saLen < minSockaddrInet6Bytes {
+			return false, fmt.Errorf("AF_INET6 sockaddr truncated: %d < %d", saLen, minSockaddrInet6Bytes)
+		}
+		return true, nil
+	default:
+		return false, nil
+	}
+}
+
+func safeSocketIP(sa windows.SocketAddress, bufStart, bufEnd uintptr, friendly string) (net.IP, *Warning) {
+	if sa.Sockaddr == nil {
+		return nil, nil
+	}
+	saPtr := uintptr(unsafe.Pointer(sa.Sockaddr))
+	if err := validateSockaddrHeader(saPtr, sa.SockaddrLength, bufStart, bufEnd); err != nil {
+		return nil, &Warning{Code: "WIN_SA_OOB", Interface: friendly, Message: err.Error()}
+	}
+	supported, err := validateSockaddrFamilyLen(sa.Sockaddr.Addr.Family, sa.SockaddrLength)
+	if err != nil {
+		return nil, &Warning{Code: "WIN_SA_TRUNC", Interface: friendly, Message: err.Error()}
+	}
+	if !supported {
+		return nil, nil
+	}
+	return sa.IP(), nil
 }
 
 func winPreliminaryHint(obs *InterfaceObservation) TypeHint {

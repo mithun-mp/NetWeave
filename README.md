@@ -26,7 +26,8 @@ Desktop-first, hardware-independent, workload-aware multi-interface network orch
 | Structured diagnostics (`internal/diag`) | **Implemented (Phase 02.3)** | `log/slog` JSON logger, UTC timestamps, correlation IDs, recursive key-based redaction, safe `ErrorInfo` attributes |
 | SQLite persistence (`internal/store`) | **Implemented (Phase 02.4)** | `modernc.org/sqlite v1.64.0` (verified patched SQLite `>= 3.51.3`), embedded split migrations (`6` core / `10` desktop tables), bounded serialized writer, repos, WAL `PASSIVE` checkpoint & retention |
 | Platform interface discovery (`internal/platform`) | **Implemented (Phase 03.1, read-only)** | Windows `GetAdaptersAddresses` + `GetIfEntry2Ex` & Linux `NETLINK_ROUTE` + `sysfs`; redacted `--list-interfaces` CLI; no hot-plug/registry/binding yet |
-| Remaining production modules (`netintel`, `orchestrator`, UI) | **Not yet implemented** | Scheduled in Phases `03.2`–`09` per [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md) |
+| Classification, capabilities & identity (`internal/netintel`) | **Implemented (Phase 03.2, pure logic)** | Consumer-owned `Observation` adapter, deterministic Windows/Linux classification, honest capability summary (`binding_verified=false`), conservative host-scoped hardware/profile matching; no dynamic registry or hot-plug yet |
+| Remaining production modules (`orchestrator`, UI) | **Not yet implemented** | Scheduled in Phases `03.3`–`09` per [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md) |
 
 ## Current vs. Proposed Technical Stack
 

@@ -101,3 +101,43 @@ func TestWinPreliminaryHintNpcapLoopback(t *testing.T) {
 		t.Fatalf("Npcap loopback must hint loopback + uncertain=true, got %q uncertain=%v", got, obs.Uncertain)
 	}
 }
+
+func TestSockaddrBoundsValidation(t *testing.T) {
+	const base uintptr = 0x1000
+	const end uintptr = 0x1040 // 64-byte synthetic range (integers only, never dereferenced)
+
+	if err := validateSockaddrHeader(0, 16, base, end); err == nil {
+		t.Error("nil sockaddr must fail")
+	}
+	if err := validateSockaddrHeader(base, 1, base, end); err == nil {
+		t.Error("length < 2 must fail")
+	}
+	if err := validateSockaddrHeader(base-4, 16, base, end); err == nil {
+		t.Error("pointer before buffer must fail")
+	}
+	if err := validateSockaddrHeader(end-1, 16, base, end); err == nil {
+		t.Error("header past buffer must fail")
+	}
+	if err := validateSockaddrHeader(end-16, 28, base, end); err == nil {
+		t.Error("AF_INET6 length extending past buffer must fail")
+	}
+	if err := validateSockaddrHeader(base+8, 28, base, end); err != nil {
+		t.Errorf("valid AF_INET6 bounds rejected: %v", err)
+	}
+
+	if ok, err := validateSockaddrFamilyLen(windows.AF_INET, 15); err == nil || ok {
+		t.Error("truncated AF_INET (15) must fail")
+	}
+	if ok, err := validateSockaddrFamilyLen(windows.AF_INET, 16); err != nil || !ok {
+		t.Errorf("valid AF_INET (16) failed: ok=%v err=%v", ok, err)
+	}
+	if ok, err := validateSockaddrFamilyLen(windows.AF_INET6, 16); err == nil || ok {
+		t.Error("truncated AF_INET6 (16 < 28) must fail")
+	}
+	if ok, err := validateSockaddrFamilyLen(windows.AF_INET6, 28); err != nil || !ok {
+		t.Errorf("valid AF_INET6 (28) failed: ok=%v err=%v", ok, err)
+	}
+	if ok, err := validateSockaddrFamilyLen(0xFFFF, 32); err != nil || ok {
+		t.Errorf("unsupported family must skip cleanly: ok=%v err=%v", ok, err)
+	}
+}
