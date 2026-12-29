@@ -7,10 +7,30 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
 )
+
+// syncBuffer wraps bytes.Buffer with a mutex so the test can poll stdout safely under -race
+// while exec.Cmd copies child process output concurrently.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
 
 func TestGracefulSignalShutdownUnix(t *testing.T) {
 	bin := filepath.Join(t.TempDir(), "netweave-desktop")
@@ -23,7 +43,7 @@ func TestGracefulSignalShutdownUnix(t *testing.T) {
 		t.Run(sig.String(), func(t *testing.T) {
 			dataDir := filepath.Join(t.TempDir(), "data")
 			cmd := exec.Command(bin, "--run", "--data-dir", dataDir)
-			var out, errBuf bytes.Buffer
+			var out, errBuf syncBuffer
 			cmd.Stdout = &out
 			cmd.Stderr = &errBuf
 			if err := cmd.Start(); err != nil {
