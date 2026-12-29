@@ -2,12 +2,15 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
 	"log/slog"
 	"os"
+	"os/signal"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	"netweave.local/netweave/internal/app"
@@ -33,7 +36,9 @@ func run(args []string, stdout, stderr io.Writer, env map[string]string) int {
 	configPath := fs.String("config", "", "path to optional JSON configuration file")
 	checkConfig := fs.Bool("check-config", false, "validate configuration and emit redacted JSON summary")
 	checkDB := fs.Bool("check-db", false, "probe embedded SQLite engine, migrations, and integrity (uses disposable temp DB unless --db-path is given)")
-	dbPath := fs.String("db-path", "", "optional explicit database path for --check-db")
+	runBackend := fs.Bool("run", false, "start foreground backend lifecycle (creates DB if missing; no TLS listener yet)")
+	dataDir := fs.String("data-dir", "", "optional application data directory for --run")
+	dbPath := fs.String("db-path", "", "optional explicit database path for --check-db or --run")
 
 	printUsage := func(w io.Writer) {
 		prev := fs.Output()
@@ -41,7 +46,7 @@ func run(args []string, stdout, stderr io.Writer, env map[string]string) int {
 		defer fs.SetOutput(prev)
 		fmt.Fprintf(w, "Usage: %s [flags]\n\n", appName)
 		fmt.Fprintf(w, "NetWeave Orchestration headless receiver entrypoint (%s).\n", version)
-		fmt.Fprintln(w, "Status: development scaffold (configuration, diagnostics & SQLite foundation ready; TLS 1.3 listener and NWTP/1 engine not yet initialized).")
+		fmt.Fprintln(w, "Status: backend lifecycle ready (--run); TLS 1.3 listener and NWTP/1 engine not yet implemented.")
 		fmt.Fprintln(w, "\nFlags:")
 		fs.PrintDefaults()
 	}
@@ -93,9 +98,139 @@ func run(args []string, stdout, stderr io.Writer, env map[string]string) int {
 		return runCheckDB(stdout, stderr, store.RoleReceiver, *dbPath)
 	}
 
+	if *runBackend {
+		return runForeground(stdout, stderr, app.RoleReceiver, *dataDir, *dbPath, *configPath, env)
+	}
+
 	fmt.Fprintf(stdout, "%s %s\n", appName, version)
-	fmt.Fprintln(stdout, "Development scaffold: configuration, diagnostics, and SQLite foundation available (--check-config, --check-db); TLS 1.3 listener, NWTP/1 receiver, and filesystem confinement are not yet implemented.")
+	fmt.Fprintln(stdout, "Development scaffold: configuration, diagnostics, SQLite, and lifecycle available (--check-config, --check-db, --run); TLS 1.3 listener, NWTP/1 receiver, and filesystem confinement are not yet implemented.")
 	return 0
+}
+
+func defaultAppDataDir(role app.DatabaseRole) (string, error) {
+	base, err := os.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(base, "NetWeave", string(role)), nil
+}
+
+func runForeground(stdout, stderr io.Writer, role app.DatabaseRole, dataDir, dbPath, configPath string, env map[string]string) int {
+	if dataDir == "" && dbPath == "" {
+		dir, err := defaultAppDataDir(role)
+		if err != nil {
+			logCheckErr(stderr, "run", "failed resolving default application data directory", err)
+			return 1
+		}
+		dataDir = dir
+	}
+	runner, err := app.NewRunner(app.RunnerOptions{
+		Version: version,
+		Bootstrap: app.BootstrapConfig{
+			Role:            role,
+			AppDataDir:      dataDir,
+			DBPath:          dbPath,
+			CreateIfMissing: true,
+		},
+		ConfigFilePath: configPath,
+		Env:            env,
+		LogWriter:      stdout,
+		OpenDB:         openStoreAdapter,
+	})
+	if err != nil {
+		logCheckErr(stderr, "run", "failed initializing runner", err)
+		return 1
+	}
+
+	sigCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	if err := runner.Run(sigCtx); err != nil {
+		logCheckErr(stderr, "run", "backend exited with error", err)
+		return 1
+	}
+	return 0
+}
+
+type storeAdapter struct {
+	st *store.Store
+}
+
+func openStoreAdapter(ctx context.Context, boot app.BootstrapConfig) (app.DBHandle, error) {
+	p, err := boot.ResolveDBPath()
+	if err != nil {
+		return nil, err
+	}
+	role := store.RoleDesktop
+	if boot.Role == app.RoleReceiver {
+		role = store.RoleReceiver
+	}
+	st, err := store.Open(ctx, store.Options{
+		Role:            role,
+		DBPath:          p,
+		CreateIfMissing: boot.CreateIfMissing,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &storeAdapter{st: st}, nil
+}
+
+func (a *storeAdapter) HealthCheck(ctx context.Context) (app.DBHealthInfo, error) {
+	rep, err := a.st.HealthCheck(ctx)
+	if err != nil {
+		return app.DBHealthInfo{}, err
+	}
+	return app.DBHealthInfo{
+		Role:             app.DatabaseRole(rep.Role),
+		SQLiteVersion:    rep.SQLiteVersion,
+		SchemaVersion:    rep.SchemaVersion,
+		TableCount:       rep.TableCount,
+		JournalMode:      rep.JournalMode,
+		Synchronous:      rep.Synchronous,
+		ForeignKeys:      rep.ForeignKeys,
+		IntegrityOK:      rep.IntegrityOK,
+		ForeignKeyOK:     rep.ForeignKeyOK,
+		WALSizeBytes:     rep.WALSizeBytes,
+		DroppedTelemetry: rep.DroppedTelemetry,
+	}, nil
+}
+
+func (a *storeAdapter) LoadPreferences(ctx context.Context) (map[string]json.RawMessage, int64, error) {
+	return a.st.LoadPreferences(ctx)
+}
+
+func (a *storeAdapter) CheckpointPassive(ctx context.Context) (app.CheckpointInfo, error) {
+	r, err := a.st.CheckpointPassive(ctx)
+	if err != nil {
+		return app.CheckpointInfo{}, err
+	}
+	return app.CheckpointInfo{
+		Busy:               r.Busy,
+		LogFrames:          r.LogFrames,
+		CheckpointedFrames: r.CheckpointedFrames,
+	}, nil
+}
+
+func (a *storeAdapter) PruneRetention(ctx context.Context, p app.RetentionParams) (app.RetentionResult, error) {
+	res, err := a.st.PruneRetention(ctx, store.RetentionOptions{
+		MetricCutoffUTC:   p.MetricCutoffUTC,
+		DiagCutoffUTC:     p.DiagCutoffUTC,
+		TransferCutoffUTC: p.TransferCutoffUTC,
+		BatchLimit:        p.BatchLimit,
+	})
+	if err != nil {
+		return app.RetentionResult{}, err
+	}
+	return app.RetentionResult{
+		MetricsDeleted:   res.MetricsDeleted,
+		DiagDeleted:      res.DiagDeleted,
+		TransfersDeleted: res.TransfersDeleted,
+	}, nil
+}
+
+func (a *storeAdapter) Close(ctx context.Context) error {
+	return a.st.Close(ctx)
 }
 
 func runCheckDB(stdout, stderr io.Writer, role store.Role, explicitPath string) int {

@@ -2,7 +2,7 @@
 
 Desktop-first, hardware-independent, workload-aware multi-interface network orchestration and adaptive data transmission platform.
 
-> **Project Status (Phase 02.4 — SQLite Persistence Foundation):** Design baselines are frozen (`d01d23c`), Phase `02.1`/`02.2` (`581bf78`) and Phase `02.3` (`cbf7530`) are published. Active foundation code includes CLI entrypoints (`--check-config`, `--check-db`, `v0.1.0-dev`), stdlib-only `internal/domain`, deterministic segment planner (`internal/transfer`), typed configuration & bootstrap management (`internal/app`), redacted JSON diagnostics (`internal/diag`), and SQLite persistence/migrations (`internal/store` via `modernc.org/sqlite v1.64.0`). Read-only interface discovery experiment **`P01`** remains retained and untouched. Full lifecycle orchestration, networking, SOCKS5, TLS 1.3 receiver, and desktop UI are **not yet implemented**. `v0.1.0` has **not** been released yet.
+> **Project Status (Phase 02.5 — Application Lifecycle & Database Ownership):** Design baselines are frozen (`d01d23c`), and Phases `02.1`–`02.4` are published (`581bf78`, `cbf7530`, `a802599`). Active foundation code includes CLI entrypoints (`--check-config`, `--check-db`, `--run`, `v0.1.0-dev`), `internal/domain`, `internal/transfer` segment planner, `internal/app` (configuration, bootstrap, `Runner`, maintenance worker, immutable health snapshot), `internal/diag` (redacted JSON logger), and `internal/store` (SQLite `3.54.1` via `modernc.org/sqlite v1.64.0` + OS-enforced exclusive sidecar lockfile via `LockFileEx`/`flock`). Read-only experiment **`P01`** remains retained and untouched. Networking engines, SOCKS5, TLS 1.3 receiver, and desktop UI are **not yet implemented**. `v0.1.0` has **not** been released yet.
 
 ## Product Objectives (Hardware-Independent)
 
@@ -19,7 +19,7 @@ Desktop-first, hardware-independent, workload-aware multi-interface network orch
 | `EXP01`–`EXP05` smoke tests & Command Center | **Retired** | Validated feasibility and discarded; preserved in local archive only |
 | Multi-uplink feasibility (`P02`–`P04`) | **Planned** | Requires a second active physical uplink and controlled test endpoint |
 | Native Linux / Kali validation | **Pending** | Portable `P01` path cross-compiles cleanly (`linux/amd64`); runtime untested |
-| Production entrypoints (`cmd/netweave-desktop`, `cmd/netweave-receiver`) | **Scaffolded (`v0.1.0-dev`)** | `--help`, `--version`, `--config`, `--check-config` (redacted JSON summary; no UI, listener, or DB yet) |
+| Production entrypoints (`cmd/netweave-desktop`, `cmd/netweave-receiver`) | **Backend runnable (`v0.1.0-dev`)** | `--help`, `--version`, `--config`, `--check-config`, `--check-db`, `--run` (exclusive DB lock, two-stage prefs, maintenance & graceful shutdown; no UI/networking yet) |
 | Domain foundation (`internal/domain`) | **Implemented (stdlib-only)** | Core domain types, opaque/monotonic IDs, 15 error categories, 9 pure state-machine guards, deep-copy snapshots |
 | Segment planner (`internal/transfer`) | **Implemented (pure logic)** | Overflow-safe `O(1)` planning (`1 MiB` default, `16 GiB` / `65,536` limits, `ATV-14`/`15`); no wire/TLS engine yet |
 | Configuration management (`internal/app`) | **Implemented (Phase 02.3)** | Typed `Config`/`ConfigPatch`, `MC-05` precedence, strict JSON loader, cross-field validation, atomic `ConfigManager`; no SQLite prefs or lifecycle yet |
@@ -67,9 +67,11 @@ go build ./...
 go run ./cmd/netweave-desktop --version
 go run ./cmd/netweave-desktop --check-config
 go run ./cmd/netweave-desktop --check-db
+go run ./cmd/netweave-desktop --run --data-dir "$env:TEMP\nw-desk-dev"
 go run ./cmd/netweave-receiver --version
 go run ./cmd/netweave-receiver --check-config
 go run ./cmd/netweave-receiver --check-db
+go run ./cmd/netweave-receiver --run --data-dir "$env:TEMP\nw-recv-dev"
 go run ./experiments/p01_interface_identification
 go run ./experiments/p01_interface_identification --json
 ```

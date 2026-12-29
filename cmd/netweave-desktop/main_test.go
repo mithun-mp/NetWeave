@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"testing"
 
 	"netweave.local/netweave/internal/app"
+	"netweave.local/netweave/internal/store"
 	"netweave.local/netweave/internal/transfer"
 )
 
@@ -138,6 +140,44 @@ func TestRun(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestRunnerWithRealStore verifies end-to-end two-stage persisted preference loading via storeAdapter.
+func TestRunnerWithRealStore(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "netweave-desktop.db")
+
+	// Seed a persisted preference before starting Runner.
+	st, err := store.Open(context.Background(), store.Options{Role: store.RoleDesktop, DBPath: dbPath, CreateIfMissing: true})
+	if err != nil {
+		t.Fatalf("seed store open: %v", err)
+	}
+	if _, err := st.SavePreferences(context.Background(), 1, map[string]json.RawMessage{
+		"proxy.max_sessions": json.RawMessage(`42`),
+	}); err != nil {
+		t.Fatalf("seed save prefs: %v", err)
+	}
+	_ = st.Close(context.Background())
+
+	var logBuf bytes.Buffer
+	runner, err := app.NewRunner(app.RunnerOptions{
+		Version:   version,
+		Bootstrap: app.BootstrapConfig{Role: app.RoleDesktop, DBPath: dbPath, CreateIfMissing: false},
+		LogWriter: &logBuf,
+		OpenDB:    openStoreAdapter,
+	})
+	if err != nil {
+		t.Fatalf("NewRunner: %v", err)
+	}
+	if err := runner.Start(context.Background()); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if got := runner.ConfigManager().Current().Config.Proxy.MaxSessions; got != 42 {
+		t.Fatalf("expected persisted proxy.max_sessions=42, got %d", got)
+	}
+	if err := runner.Shutdown(context.Background()); err != nil {
+		t.Fatalf("Shutdown: %v", err)
 	}
 }
 

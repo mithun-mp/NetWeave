@@ -20,12 +20,12 @@ type Tx struct {
 
 // Store is the single authoritative owner of a NetWeave SQLite database file (MOD-20).
 // Desktop and receiver processes must always open separate database files.
-//
-// Cross-process ownership limitation: SQLite WAL busy_timeout serializes occasional contention,
-// but full cross-process OS advisory locking (e.g., single-instance lockfile) is deferred to
-// Phase 02.5 lifecycle orchestration.
+// Opening acquires an OS-enforced exclusive advisory sidecar lock (<dbPath>.lock) held until
+// writer draining and *sql.DB closure complete. Arbitrary third-party SQLite clients that bypass
+// the sidecar lockfile are outside advisory lockfile enforcement.
 type Store struct {
 	db            *sql.DB
+	lock          *FileLock
 	role          Role
 	dbPath        string
 	engineVersion string
@@ -33,9 +33,10 @@ type Store struct {
 	schemaVersion int
 	w             *writer
 
-	closeOnce sync.Once
-	closeErr  error
-	closed    atomic.Bool
+	closeMu      sync.Mutex
+	dbClosed     bool
+	lockReleased bool
+	closed       atomic.Bool
 }
 
 // DiagnosticReport contains redacted runtime health metadata suitable for --check-db output.
@@ -79,6 +80,18 @@ func Open(ctx context.Context, opts Options) (*Store, error) {
 		}
 	}
 
+	// Acquire exclusive OS advisory lock BEFORE probing, migrating, or mutating the database.
+	fl, err := acquireFileLock(absPath)
+	if err != nil {
+		return nil, err
+	}
+	releaseLock := true
+	defer func() {
+		if releaseLock {
+			_ = fl.Release()
+		}
+	}()
+
 	// Stage 1: Open WITHOUT WAL first to enforce the SQLite >= 3.51.3 WAL-reset bug gate!
 	probeURI := buildFileURI(absPath, opts.BusyTimeoutMs, false)
 	probeDB, err := sql.Open("sqlite", probeURI)
@@ -120,8 +133,10 @@ func Open(ctx context.Context, opts Options) (*Store, error) {
 
 	hardenFilePermissions(absPath)
 
+	releaseLock = false
 	s := &Store{
 		db:            db,
+		lock:          fl,
 		role:          opts.Role,
 		dbPath:        absPath,
 		engineVersion: ver,
@@ -144,27 +159,50 @@ func (s *Store) SchemaVersion() int { return s.schemaVersion }
 // DroppedTelemetry returns the count of lossy telemetry writes dropped under queue saturation.
 func (s *Store) DroppedTelemetry() uint64 { return s.w.droppedTel.Load() }
 
-// Close idempotently stops accepting new work, drains queued critical writes (bounded by ctx),
-// attempts a best-effort PASSIVE WAL checkpoint, hardens permissions on Unix, and closes *sql.DB.
-// If the writer drain exceeds ctx, Close returns ErrTimeout without prematurely closing *sql.DB
-// beneath an active transaction (caller retains ownership lock until process exit).
+// Close stops accepting new work, drains queued critical writes (bounded by ctx),
+// attempts a best-effort PASSIVE WAL checkpoint, hardens permissions on Unix, closes *sql.DB,
+// and ONLY THEN releases the exclusive database lockfile.
+// Unlike a rigid sync.Once, if writer draining exceeds ctx, Close returns ErrTimeout WITHOUT
+// closing *sql.DB or releasing the lockfile, allowing a subsequent Close(freshCtx) retry to finish
+// cleanup safely once the blocked operation clears (LIFE-01).
 func (s *Store) Close(ctx context.Context) error {
-	s.closeOnce.Do(func() {
-		s.closed.Store(true)
-		if s.w != nil {
-			if err := s.w.close(ctx); err != nil {
-				s.closeErr = err
-				return
-			}
+	s.closed.Store(true)
+
+	s.closeMu.Lock()
+	defer s.closeMu.Unlock()
+
+	if s.dbClosed && s.lockReleased {
+		return nil
+	}
+
+	if s.w != nil {
+		if err := s.w.close(ctx); err != nil {
+			return err
 		}
+	}
+
+	var firstErr error
+	if !s.dbClosed {
 		if s.db != nil {
 			var busy, logF, ckF int
 			_ = s.db.QueryRowContext(ctx, `PRAGMA wal_checkpoint(PASSIVE);`).Scan(&busy, &logF, &ckF)
-			s.closeErr = translateError("DB_CLOSE", "failed closing SQLite database", s.db.Close())
+			if err := s.db.Close(); err != nil {
+				firstErr = translateError("DB_CLOSE", "failed closing SQLite database", err)
+			}
 		}
+		s.dbClosed = true
 		hardenFilePermissions(s.dbPath)
-	})
-	return s.closeErr
+	}
+
+	if !s.lockReleased {
+		if s.lock != nil {
+			if err := s.lock.Release(); err != nil && firstErr == nil {
+				firstErr = err
+			}
+		}
+		s.lockReleased = true
+	}
+	return firstErr
 }
 
 // ExecCritical runs fn inside one serialized immediate write transaction with commit/rollback control.
