@@ -27,20 +27,33 @@ type DBHandle interface {
 // DBOpener opens, locks exclusively, validates, and migrates the role-specific database.
 type DBOpener func(ctx context.Context, boot BootstrapConfig) (DBHandle, error)
 
+// InterfaceService is the optional consumer-owned boundary for dynamic interface discovery
+// and registry reconciliation (keeps internal/app decoupled from netintel/platform/store).
+type InterfaceService interface {
+	Start(ctx context.Context) error
+	Stop(ctx context.Context) error
+	Status() InterfaceServiceStatus
+}
+
+// InterfaceServiceOpener wires the optional desktop interface registry after DB & config init.
+type InterfaceServiceOpener func(ctx context.Context, db DBHandle, procID domain.ProcessInstanceID, cfg Config) (InterfaceService, error)
+
 // RunnerOptions configures MOD-01 Runner startup and graceful shutdown.
 type RunnerOptions struct {
-	Version        string
-	Bootstrap      BootstrapConfig
-	ConfigFilePath string
-	Env            map[string]string
-	CLIOverrides   *ConfigPatch
-	LogWriter      io.Writer
-	OpenDB         DBOpener
-	Now            func() time.Time
+	Version              string
+	Bootstrap            BootstrapConfig
+	ConfigFilePath       string
+	Env                  map[string]string
+	CLIOverrides         *ConfigPatch
+	LogWriter            io.Writer
+	OpenDB               DBOpener
+	OpenInterfaceService InterfaceServiceOpener
+	Now                  func() time.Time
 }
 
 // Runner owns the process lifecycle state machine (MOD-01), two-stage config initialization,
-// database ownership lifetime, periodic maintenance worker, and immutable runtime HealthSnapshot.
+// database ownership lifetime, periodic maintenance worker, optional interface registry,
+// and immutable runtime HealthSnapshot.
 type Runner struct {
 	opts       RunnerOptions
 	instanceID domain.ProcessInstanceID
@@ -52,8 +65,10 @@ type Runner struct {
 	cfgMgr            *ConfigManager
 	db                DBHandle
 	maint             *MaintenanceWorker
+	ifSvc             InterfaceService
 	started           bool
 	shutdownRequested bool
+	ifSvcStopped      bool
 	maintStopped      bool
 	dbClosed          bool
 	shutdownMu        sync.Mutex
@@ -145,9 +160,12 @@ func (r *Runner) Start(ctx context.Context) error {
 	r.stopCancel = cancel
 	r.mu.Unlock()
 
-	rollback := func(db DBHandle, maint *MaintenanceWorker, cause error) error {
+	rollback := func(db DBHandle, maint *MaintenanceWorker, ifSvc InterfaceService, cause error) error {
 		closeCtx, closeCancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer closeCancel()
+		if ifSvc != nil {
+			_ = ifSvc.Stop(closeCtx)
+		}
 		if maint != nil {
 			_ = maint.Stop(closeCtx)
 		}
@@ -157,6 +175,7 @@ func (r *Runner) Start(ctx context.Context) error {
 		r.mu.Lock()
 		r.db = nil
 		r.maint = nil
+		r.ifSvc = nil
 		r.transitionLocked(domain.AppStateFailed)
 		r.transitionLocked(domain.AppStateStopped)
 		r.mu.Unlock()
@@ -171,30 +190,30 @@ func (r *Runner) Start(ctx context.Context) error {
 
 	// Step 1: Validate & resolve DB path (bootstrap is never overridden by persisted prefs).
 	if _, err := r.opts.Bootstrap.ResolveDBPath(); err != nil {
-		return rollback(nil, nil, err)
+		return rollback(nil, nil, nil, err)
 	}
 	if err := runCtx.Err(); err != nil {
-		return rollback(nil, nil, domain.NewError(domain.ErrCanceled, "STARTUP_CANCELED", "startup canceled before opening database", err))
+		return rollback(nil, nil, nil, domain.NewError(domain.ErrCanceled, "STARTUP_CANCELED", "startup canceled before opening database", err))
 	}
 
 	// Step 2: Acquire exclusive ownership, open, verify SQLite >= 3.51.3, and migrate.
 	db, err := r.opts.OpenDB(runCtx, r.opts.Bootstrap)
 	if err != nil {
-		return rollback(nil, nil, err)
+		return rollback(nil, nil, nil, err)
 	}
 	dbHealth, err := db.HealthCheck(runCtx)
 	if err != nil {
-		return rollback(db, nil, err)
+		return rollback(db, nil, nil, err)
 	}
 
 	// Step 3: Load persisted preferences from SQLite and convert strictly into *ConfigPatch.
 	rawPrefs, _, err := db.LoadPreferences(runCtx)
 	if err != nil {
-		return rollback(db, nil, err)
+		return rollback(db, nil, nil, err)
 	}
 	prefsPatch, err := decodePrefsPatch(rawPrefs)
 	if err != nil {
-		return rollback(db, nil, err)
+		return rollback(db, nil, nil, err)
 	}
 
 	// Step 4: Merge defaults -> file -> persisted prefs -> env -> CLI and validate.
@@ -205,11 +224,11 @@ func (r *Runner) Start(ctx context.Context) error {
 		CLIOverrides:   r.opts.CLIOverrides,
 	})
 	if err != nil {
-		return rollback(db, nil, err)
+		return rollback(db, nil, nil, err)
 	}
 	cm, err := NewConfigManager(cfg)
 	if err != nil {
-		return rollback(db, nil, err)
+		return rollback(db, nil, nil, err)
 	}
 
 	// Step 5: Apply final logging configuration.
@@ -220,14 +239,29 @@ func (r *Runner) Start(ctx context.Context) error {
 		Component: "app-" + string(r.opts.Bootstrap.Role),
 	})
 	if err != nil {
-		return rollback(db, nil, err)
+		return rollback(db, nil, nil, err)
 	}
 
-	// Step 6: Start bounded periodic database maintenance worker (only if shutdown not requested mid-start).
+	// Step 6: Optional dynamic interface registry (desktop only; receiver stays headless).
+	var ifSvc InterfaceService
+	if r.opts.OpenInterfaceService != nil {
+		svc, svcErr := r.opts.OpenInterfaceService(runCtx, db, r.instanceID, cfg)
+		if svcErr != nil {
+			return rollback(db, nil, nil, svcErr)
+		}
+		if svc != nil {
+			if startErr := svc.Start(runCtx); startErr != nil {
+				return rollback(db, nil, svc, startErr)
+			}
+			ifSvc = svc
+		}
+	}
+
+	// Step 7: Start bounded periodic database maintenance worker (only if shutdown not requested mid-start).
 	r.mu.Lock()
 	if r.shutdownRequested {
 		r.mu.Unlock()
-		return rollback(db, nil, domain.NewError(domain.ErrCanceled, "SHUTDOWN_REQUESTED", "shutdown requested during startup", nil))
+		return rollback(db, nil, ifSvc, domain.NewError(domain.ErrCanceled, "SHUTDOWN_REQUESTED", "shutdown requested during startup", nil))
 	}
 	mw := newMaintenanceWorker(db, finalLog, cfg.Retention, r.now, func(ms MaintenanceStatus) {
 		r.publishHealth("running", &dbHealth, nil)
@@ -237,11 +271,12 @@ func (r *Runner) Start(ctx context.Context) error {
 	r.cfgMgr = cm
 	r.logger = finalLog
 	r.maint = mw
+	r.ifSvc = ifSvc
 	r.transitionLocked(domain.AppStateRunning)
 	r.mu.Unlock()
 
 	r.publishHealth("running", &dbHealth, nil)
-	finalLog.Info("startup", "backend lifecycle running (networking engines not yet initialized)")
+	finalLog.Info("startup", "backend lifecycle running")
 	return nil
 }
 
@@ -305,14 +340,26 @@ func (r *Runner) Shutdown(ctx context.Context) error {
 	}
 	cancel := r.stopCancel
 	mw := r.maint
+	ifSvc := r.ifSvc
 	db := r.db
 	log := r.logger
+	ifSvcAlreadyDone := r.ifSvcStopped
 	maintAlreadyDone := r.maintStopped
 	dbAlreadyDone := r.dbClosed
 	r.mu.Unlock()
 
 	if cancel != nil {
 		cancel()
+	}
+
+	if ifSvc != nil && !ifSvcAlreadyDone {
+		if err := ifSvc.Stop(ctx); err != nil {
+			r.publishIncompleteShutdown(err, log)
+			return err
+		}
+		r.mu.Lock()
+		r.ifSvcStopped = true
+		r.mu.Unlock()
 	}
 
 	if mw != nil && !maintAlreadyDone {
@@ -372,6 +419,7 @@ func (r *Runner) publishHealth(startupStatus string, dbHealth *DBHealthInfo, las
 	st := r.state
 	cm := r.cfgMgr
 	mw := r.maint
+	ifSvc := r.ifSvc
 	r.mu.Unlock()
 
 	var rev domain.PolicyRevision
@@ -385,6 +433,11 @@ func (r *Runner) publishHealth(startupStatus string, dbHealth *DBHealthInfo, las
 	if mw != nil {
 		ms = mw.Status()
 	}
+	var ifStatus *InterfaceServiceStatus
+	if ifSvc != nil {
+		is := ifSvc.Status()
+		ifStatus = &is
+	}
 	snap := &HealthSnapshot{
 		Role:                  r.opts.Bootstrap.Role,
 		Version:               r.opts.Version,
@@ -394,8 +447,9 @@ func (r *Runner) publishHealth(startupStatus string, dbHealth *DBHealthInfo, las
 		PolicyRevision:        rev,
 		PendingRestart:        pending,
 		DB:                    dbHealth,
+		Interfaces:            ifStatus,
 		Maintenance:           ms,
-		UnimplementedServices: defaultUnimplementedServices(r.opts.Bootstrap.Role),
+		UnimplementedServices: defaultUnimplementedServices(r.opts.Bootstrap.Role, ifSvc != nil),
 		LastError:             lastErr.Clone(),
 		UpdatedAt:             r.now().UTC(),
 	}

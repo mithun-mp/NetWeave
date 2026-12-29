@@ -114,11 +114,11 @@ func TestRunnerLifecycleHealthAndPreferences(t *testing.T) {
 
 	// Health snapshot is deeply immutable and marks unimplemented engines honestly.
 	h := r.Health()
-	if h.UnimplementedServices["netintel"] != "not_initialized" || h.UnimplementedServices["desktop_ui"] != "not_initialized" {
+	if h.UnimplementedServices["netintel_registry"] != "not_initialized" || h.UnimplementedServices["desktop_ui"] != "not_initialized" {
 		t.Fatalf("unimplemented services misreported: %+v", h.UnimplementedServices)
 	}
-	h.UnimplementedServices["netintel"] = "mutated"
-	if r.Health().UnimplementedServices["netintel"] != "not_initialized" {
+	h.UnimplementedServices["netintel_registry"] = "mutated"
+	if r.Health().UnimplementedServices["netintel_registry"] != "not_initialized" {
 		t.Fatal("mutating Health snapshot affected Runner")
 	}
 

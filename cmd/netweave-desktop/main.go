@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -15,6 +17,7 @@ import (
 
 	"netweave.local/netweave/internal/app"
 	"netweave.local/netweave/internal/diag"
+	"netweave.local/netweave/internal/domain"
 	"netweave.local/netweave/internal/netintel"
 	"netweave.local/netweave/internal/platform"
 	"netweave.local/netweave/internal/store"
@@ -325,10 +328,11 @@ func runForeground(stdout, stderr io.Writer, role app.DatabaseRole, dataDir, dbP
 			DBPath:          dbPath,
 			CreateIfMissing: true,
 		},
-		ConfigFilePath: configPath,
-		Env:            env,
-		LogWriter:      stdout,
-		OpenDB:         openStoreAdapter,
+		ConfigFilePath:       configPath,
+		Env:                  env,
+		LogWriter:            stdout,
+		OpenDB:               openStoreAdapter,
+		OpenInterfaceService: openDesktopInterfaceService,
 	})
 	if err != nil {
 		logCheckErr(stderr, "run", "failed initializing runner", err)
@@ -424,6 +428,179 @@ func (a *storeAdapter) PruneRetention(ctx context.Context, p app.RetentionParams
 
 func (a *storeAdapter) Close(ctx context.Context) error {
 	return a.st.Close(ctx)
+}
+
+type platformBatchAdapter struct {
+	disc platform.Discoverer
+}
+
+func (p platformBatchAdapter) Discover(ctx context.Context) netintel.DiscoveryBatch {
+	res, err := p.disc.Discover(ctx)
+	status := netintel.DiscoveryStatus(res.Status)
+	if err != nil && status == "" {
+		status = netintel.DiscoveryFailed
+	}
+	obs := make([]netintel.Observation, len(res.Interfaces))
+	for i, raw := range res.Interfaces {
+		obs[i] = toNetIntelObservation(res.Platform, raw)
+	}
+	warns := make([]string, len(res.Warnings))
+	for i, w := range res.Warnings {
+		warns[i] = w.Code
+	}
+	return netintel.DiscoveryBatch{
+		Platform:   res.Platform,
+		ObservedAt: res.ObservedAt,
+		Status:     status,
+		Interfaces: obs,
+		Warnings:   warns,
+		Err:        err,
+	}
+}
+
+type storeHardwareAdapter struct {
+	st        *store.Store
+	hostScope string
+}
+
+func (h storeHardwareAdapter) ListHardware(ctx context.Context) ([]netintel.KnownHardwareRecord, error) {
+	rows, err := h.st.ListHardware(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]netintel.KnownHardwareRecord, len(rows))
+	for i, r := range rows {
+		var pmac, bus, iguid string
+		if r.MACHint != nil {
+			pmac = *r.MACHint
+		}
+		if r.BusHint != nil {
+			bus = *r.BusHint
+		}
+		// Extract stored iguid hint from deterministic host_key if present (never fabricates).
+		if idx := findSubstr(r.HostKey, "|iguid:"); idx >= 0 {
+			iguid = r.HostKey[idx+7:]
+		}
+		out[i] = netintel.KnownHardwareRecord{
+			HWID:          r.HWID,
+			HostScope:     h.hostScope,
+			InterfaceGUID: iguid,
+			PermanentMAC:  pmac,
+			BusHint:       bus,
+			AdapterClass:  r.AdapterClass,
+		}
+	}
+	return out, nil
+}
+
+func findSubstr(s, sub string) int {
+	for i := 0; i+len(sub) <= len(s); i++ {
+		if s[i:i+len(sub)] == sub {
+			return i
+		}
+	}
+	return -1
+}
+
+func (h storeHardwareAdapter) UpsertHardware(ctx context.Context, cand netintel.PersistCandidate) error {
+	return h.st.UpsertHardware(ctx, store.HardwareRecord{
+		HWID:         cand.HWID,
+		HostKey:      cand.HostKey,
+		MACHint:      cand.MACHint,
+		BusHint:      cand.BusHint,
+		AdapterClass: mapStoreAdapterClass(cand.Category),
+		IsUncertain:  cand.IsUncertain,
+		NowUTC:       cand.ObservedAt.UTC().Format(time.RFC3339Nano),
+	})
+}
+
+func (h storeHardwareAdapter) RetireHardware(ctx context.Context, hwID string, retiredAt time.Time) error {
+	return h.st.RetireHardware(ctx, hwID, retiredAt)
+}
+
+func mapStoreAdapterClass(cat netintel.Category) string {
+	switch cat {
+	case netintel.CategoryWiFi:
+		return "physical-wifi"
+	case netintel.CategoryEthernet:
+		return "physical-ethernet"
+	case netintel.CategoryUSBTetherCandidate:
+		return "usb-tether"
+	case netintel.CategoryLoopback:
+		return "loopback"
+	case netintel.CategoryVirtual:
+		return "virtual-adapter"
+	case netintel.CategoryVPNTunnel:
+		return "tunnel"
+	default:
+		return "unknown"
+	}
+}
+
+type interfaceServiceAdapter struct {
+	svc *netintel.DiscoveryService
+}
+
+func (a *interfaceServiceAdapter) Start(ctx context.Context) error { return a.svc.Start(ctx) }
+func (a *interfaceServiceAdapter) Stop(ctx context.Context) error  { return a.svc.Stop(ctx) }
+func (a *interfaceServiceAdapter) Status() app.InterfaceServiceStatus {
+	sum := a.svc.Registry().Snapshot().RedactedSummary()
+	okCnt, errCnt, lastErr := a.svc.PersistenceCounts()
+	return app.InterfaceServiceStatus{
+		DiscoveryStatus:     string(sum.DiscoveryStatus),
+		SnapshotVersion:     sum.Version,
+		TotalActive:         sum.TotalActive,
+		PhysicalCount:       sum.PhysicalCount,
+		LogicalCount:        sum.LogicalCount,
+		StaleCount:          sum.StaleCount,
+		TombstoneCount:      sum.TombstoneCount,
+		DuplicateCount:      sum.DuplicateCount,
+		ConsecutiveFailures: sum.ConsecutiveFailures,
+		PersistOK:           okCnt,
+		PersistErrors:       errCnt,
+		LastErrorCode:       lastErr,
+		LastCompleteAt:      sum.LastCompleteAt,
+	}
+}
+
+func hashedHostScope() string {
+	hn, _ := os.Hostname()
+	sum := sha256.Sum256([]byte("netweave-host-v1:" + hn))
+	return "host_" + hex.EncodeToString(sum[:8])
+}
+
+func openDesktopInterfaceService(_ context.Context, db app.DBHandle, procID domain.ProcessInstanceID, cfg app.Config) (app.InterfaceService, error) {
+	hostScope := hashedHostScope()
+	poll := time.Duration(cfg.Monitoring.HotPlugPollIntervalMs) * time.Millisecond
+	if poll <= 0 {
+		poll = 5 * time.Second
+	}
+	reg, err := netintel.NewRegistry(netintel.RegistryOptions{
+		ProcessInstance: procID,
+		HostScope:       hostScope,
+		StaleAfter:      poll * 3,
+	})
+	if err != nil {
+		return nil, err
+	}
+	var hwStore netintel.HardwareStore
+	if sa, ok := db.(*storeAdapter); ok && sa.st != nil {
+		hwStore = storeHardwareAdapter{st: sa.st, hostScope: hostScope}
+	}
+	svc, err := netintel.NewDiscoveryService(
+		platformBatchAdapter{disc: platform.NewDiscoverer()},
+		reg,
+		hwStore,
+		netintel.DiscoveryServiceConfig{
+			PollInterval:    poll,
+			DiscoverTimeout: 4 * time.Second,
+			MaxBackoff:      30 * time.Second,
+		},
+	)
+	if err != nil {
+		return nil, err
+	}
+	return &interfaceServiceAdapter{svc: svc}, nil
 }
 
 func runCheckDB(stdout, stderr io.Writer, role store.Role, explicitPath string) int {

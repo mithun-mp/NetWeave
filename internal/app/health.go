@@ -34,6 +34,23 @@ type MaintenanceStatus struct {
 	LastErrorCode          string    `json:"last_error_code,omitempty"`
 }
 
+// InterfaceServiceStatus carries redacted dynamic interface registry health (zero IPs/MACs/GUIDs/LUIDs).
+type InterfaceServiceStatus struct {
+	DiscoveryStatus     string    `json:"discovery_status"`
+	SnapshotVersion     uint64    `json:"snapshot_version"`
+	TotalActive         int       `json:"total_active"`
+	PhysicalCount       int       `json:"physical_count"`
+	LogicalCount        int       `json:"logical_count"`
+	StaleCount          int       `json:"stale_count"`
+	TombstoneCount      int       `json:"tombstone_count"`
+	DuplicateCount      int       `json:"duplicate_count"`
+	ConsecutiveFailures int       `json:"consecutive_failures"`
+	PersistOK           uint64    `json:"persist_ok"`
+	PersistErrors       uint64    `json:"persist_errors"`
+	LastErrorCode       string    `json:"last_error_code,omitempty"`
+	LastCompleteAt      time.Time `json:"last_complete_at,omitempty"`
+}
+
 // HealthSnapshot is an immutable, redacted view of application lifecycle health (no paths/secrets).
 // Unimplemented engines are explicitly marked "not_initialized", never healthy.
 type HealthSnapshot struct {
@@ -45,6 +62,7 @@ type HealthSnapshot struct {
 	PolicyRevision        domain.PolicyRevision    `json:"policy_revision"`
 	PendingRestart        []string                 `json:"pending_restart,omitempty"`
 	DB                    *DBHealthInfo            `json:"db,omitempty"`
+	Interfaces            *InterfaceServiceStatus  `json:"interfaces,omitempty"`
 	Maintenance           MaintenanceStatus        `json:"maintenance"`
 	UnimplementedServices map[string]string        `json:"unimplemented_services"`
 	LastError             *domain.ErrorInfo        `json:"last_error,omitempty"`
@@ -59,6 +77,10 @@ func (hs HealthSnapshot) Clone() HealthSnapshot {
 		d := *hs.DB
 		cp.DB = &d
 	}
+	if hs.Interfaces != nil {
+		is := *hs.Interfaces
+		cp.Interfaces = &is
+	}
 	if hs.UnimplementedServices != nil {
 		m := make(map[string]string, len(hs.UnimplementedServices))
 		for k, v := range hs.UnimplementedServices {
@@ -70,13 +92,16 @@ func (hs HealthSnapshot) Clone() HealthSnapshot {
 	return cp
 }
 
-func defaultUnimplementedServices(role DatabaseRole) map[string]string {
+func defaultUnimplementedServices(role DatabaseRole, hasInterfaceRegistry bool) map[string]string {
 	m := map[string]string{
 		"transfer_engine": "not_initialized",
 		"tls_listener":    "not_initialized",
 	}
 	if role == RoleDesktop {
-		m["netintel"] = "not_initialized"
+		if !hasInterfaceRegistry {
+			m["netintel_registry"] = "not_initialized"
+		}
+		m["netintel_probes"] = "not_initialized"
 		m["orchestrator"] = "not_initialized"
 		m["socks5_proxy"] = "not_initialized"
 		m["desktop_ui"] = "not_initialized"

@@ -8,8 +8,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"netweave.local/netweave/internal/app"
+	"netweave.local/netweave/internal/domain"
+	"netweave.local/netweave/internal/netintel"
 	"netweave.local/netweave/internal/store"
 	"netweave.local/netweave/internal/transfer"
 )
@@ -174,10 +177,11 @@ func TestRunnerWithRealStore(t *testing.T) {
 
 	var logBuf bytes.Buffer
 	runner, err := app.NewRunner(app.RunnerOptions{
-		Version:   version,
-		Bootstrap: app.BootstrapConfig{Role: app.RoleDesktop, DBPath: dbPath, CreateIfMissing: false},
-		LogWriter: &logBuf,
-		OpenDB:    openStoreAdapter,
+		Version:              version,
+		Bootstrap:            app.BootstrapConfig{Role: app.RoleDesktop, DBPath: dbPath, CreateIfMissing: false},
+		LogWriter:            &logBuf,
+		OpenDB:               openStoreAdapter,
+		OpenInterfaceService: openDesktopInterfaceService,
 	})
 	if err != nil {
 		t.Fatalf("NewRunner: %v", err)
@@ -188,9 +192,32 @@ func TestRunnerWithRealStore(t *testing.T) {
 	if got := runner.ConfigManager().Current().Config.Proxy.MaxSessions; got != 42 {
 		t.Fatalf("expected persisted proxy.max_sessions=42, got %d", got)
 	}
+	h := runner.Health()
+	if h.Interfaces == nil || h.Interfaces.TotalActive == 0 {
+		t.Fatalf("expected live redacted interface registry status, got %+v", h.Interfaces)
+	}
+	if _, stillUnimpl := h.UnimplementedServices["netintel_registry"]; stillUnimpl {
+		t.Fatalf("netintel_registry should not be listed as unimplemented when wired: %+v", h.UnimplementedServices)
+	}
+	if h.UnimplementedServices["netintel_probes"] != "not_initialized" || h.UnimplementedServices["orchestrator"] != "not_initialized" {
+		t.Fatalf("unimplemented services misreported: %+v", h.UnimplementedServices)
+	}
 	if err := runner.Shutdown(context.Background()); err != nil {
 		t.Fatalf("Shutdown: %v", err)
 	}
+
+	// Reopen DB read-only/restart check: persisted hardware identities load idempotently without errors.
+	st2, err := store.Open(context.Background(), store.Options{Role: store.RoleDesktop, DBPath: dbPath, CreateIfMissing: false})
+	if err != nil {
+		t.Fatalf("reopen store: %v", err)
+	}
+	hws, err := st2.ListHardware(context.Background())
+	_ = st2.Close(context.Background())
+	if err != nil {
+		t.Fatalf("ListHardware: %v", err)
+	}
+	t.Logf("Native desktop Runner+Registry PASS: active=%d physical=%d logical=%d status=%s persisted_hw=%d",
+		h.Interfaces.TotalActive, h.Interfaces.PhysicalCount, h.Interfaces.LogicalCount, h.Interfaces.DiscoveryStatus, len(hws))
 }
 
 // TestConfigMirrorsTransferConstants guards against drift between internal/app defaults
@@ -206,4 +233,98 @@ func TestConfigMirrorsTransferConstants(t *testing.T) {
 	if cfg.Transfer.MaxSegmentCount != transfer.MaxSegmentCount {
 		t.Errorf("MaxSegmentCount=%d != transfer.MaxSegmentCount=%d", cfg.Transfer.MaxSegmentCount, transfer.MaxSegmentCount)
 	}
+}
+
+type staticBatchProvider struct {
+	batch netintel.DiscoveryBatch
+}
+
+func (s staticBatchProvider) Discover(context.Context) netintel.DiscoveryBatch { return s.batch }
+
+func TestRegistrySQLitePersistenceAndRestartReuse(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "desk.db")
+	st, err := store.Open(context.Background(), store.Options{Role: store.RoleDesktop, DBPath: dbPath, CreateIfMissing: true})
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	hwFlag := true
+	med8023 := uint32(14)
+	pmac := "00:00:5e:00:53:42"
+	luid := uint64(42)
+	gw := true
+	eth := netintel.Observation{
+		Platform:           "windows",
+		IfIndex:            12,
+		IPv4IfIndex:        12,
+		LUID:               &luid,
+		InterfaceGUID:      "{12345678-1234-1234-1234-1234567890ab}",
+		Name:               "eth",
+		FriendlyName:       "Ethernet",
+		NativeType:         6,
+		AdminState:         domain.OperStateUp,
+		OperState:          domain.OperStateUp,
+		HasGateway:         &gw,
+		Addresses:          []netintel.AddressInfo{{IP: "192.0.2.42", Family: domain.AddressFamilyIPv4, PrefixLen: 24, Scope: "private"}},
+		PermanentMAC:       &pmac,
+		BusHint:            "pci",
+		HardwareFlag:       &hwFlag,
+		PhysicalMediumType: &med8023,
+	}
+
+	// Run 1: persist hardware idempotently.
+	reg1, _ := netintel.NewRegistry(netintel.RegistryOptions{ProcessInstance: "proc_run1", HostScope: "host_syn"})
+	svc1, _ := netintel.NewDiscoveryService(
+		staticBatchProvider{batch: netintel.DiscoveryBatch{Platform: "windows", Status: netintel.DiscoveryComplete, Interfaces: []netintel.Observation{eth}}},
+		reg1,
+		storeHardwareAdapter{st: st, hostScope: "host_syn"},
+		netintel.DiscoveryServiceConfig{PollInterval: time.Hour, DiscoverTimeout: time.Second},
+	)
+	if err := svc1.Start(context.Background()); err != nil {
+		t.Fatalf("svc1.Start: %v", err)
+	}
+	okCnt, errCnt, _ := svc1.PersistenceCounts()
+	if okCnt != 1 || errCnt != 0 {
+		t.Fatalf("run1 persistence mismatch: ok=%d err=%d", okCnt, errCnt)
+	}
+	firstHWID := reg1.Snapshot().Interfaces[0].PersistentHWID
+	if firstHWID == "" {
+		t.Fatal("expected PersistentHWID assigned on run1")
+	}
+	// Preserve a policy attached to firstHWID and confirm removal never deletes it.
+	if err := st.UpsertNetworkPolicy(context.Background(), store.NetworkPolicyRecord{
+		PolicyID:       "pol-1",
+		PolicyRevision: 1,
+		HWID:           &firstHWID,
+		Mode:           "prefer",
+		PriorityRank:   10,
+	}); err != nil {
+		t.Fatalf("UpsertNetworkPolicy: %v", err)
+	}
+	_ = svc1.Stop(context.Background())
+
+	// Run 2 (simulated restart): loads persisted hardware & reuses firstHWID!
+	reg2, _ := netintel.NewRegistry(netintel.RegistryOptions{ProcessInstance: "proc_run2", HostScope: "host_syn"})
+	svc2, _ := netintel.NewDiscoveryService(
+		staticBatchProvider{batch: netintel.DiscoveryBatch{Platform: "windows", Status: netintel.DiscoveryComplete, Interfaces: []netintel.Observation{eth}}},
+		reg2,
+		storeHardwareAdapter{st: st, hostScope: "host_syn"},
+		netintel.DiscoveryServiceConfig{PollInterval: time.Hour, DiscoverTimeout: time.Second},
+	)
+	if err := svc2.Start(context.Background()); err != nil {
+		t.Fatalf("svc2.Start: %v", err)
+	}
+	if got := reg2.Snapshot().Interfaces[0].PersistentHWID; got != firstHWID {
+		t.Fatalf("restart did not reuse PersistentHWID: got=%q want=%q", got, firstHWID)
+	}
+	_ = svc2.Stop(context.Background())
+
+	// Verify policy still intact after retirement.
+	if err := st.RetireHardware(context.Background(), firstHWID, time.Now().UTC()); err != nil {
+		t.Fatalf("RetireHardware: %v", err)
+	}
+	pols, err := st.ListNetworkPolicies(context.Background())
+	if err != nil || len(pols) != 1 || pols[0].PolicyID != "pol-1" {
+		t.Fatalf("policy lost after retirement: pols=%+v err=%v", pols, err)
+	}
+	_ = st.Close(context.Background())
 }

@@ -341,6 +341,34 @@ func (s *Store) RetireHardware(ctx context.Context, hwID string, retiredAt time.
 	})
 }
 
+// ListHardware returns persisted hardware identity hints for conservative matching across restarts.
+func (s *Store) ListHardware(ctx context.Context) ([]HardwareRecord, error) {
+	if err := s.requireDesktopRole(); err != nil {
+		return nil, err
+	}
+	var out []HardwareRecord
+	err := s.Read(ctx, func(rCtx context.Context, db *sql.DB) error {
+		rows, err := db.QueryContext(rCtx,
+			`SELECT hw_id, host_key, mac_hint, bus_hint, adapter_class, user_alias, is_uncertain, last_seen_utc
+			 FROM hardware_identities ORDER BY hw_id ASC`)
+		if err != nil {
+			return translateError("HW_LIST", "failed listing hardware identities", err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var r HardwareRecord
+			var unc int
+			if err := rows.Scan(&r.HWID, &r.HostKey, &r.MACHint, &r.BusHint, &r.AdapterClass, &r.UserAlias, &unc, &r.NowUTC); err != nil {
+				return translateError("HW_SCAN", "failed scanning hardware identity", err)
+			}
+			r.IsUncertain = unc == 1
+			out = append(out, r)
+		}
+		return translateError("HW_ITER", "failed iterating hardware identities", rows.Err())
+	})
+	return out, err
+}
+
 func (s *Store) UpsertNetworkProfile(ctx context.Context, p NetworkProfileRecord) error {
 	if err := s.requireDesktopRole(); err != nil {
 		return err
