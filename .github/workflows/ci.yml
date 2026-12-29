@@ -1,0 +1,144 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Verify (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      - name: Set up Go from go.mod
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Show toolchain and environment
+        shell: bash
+        run: |
+          set -euo pipefail
+          go version
+          go env GOOS GOARCH CGO_ENABLED GOMOD
+          gcc --version | head -n 1
+
+      - name: Verify Go modules
+        shell: bash
+        run: |
+          set -euo pipefail
+          go mod download
+          go mod verify
+          git diff --exit-code go.mod go.sum
+
+      - name: Check formatting and whitespace
+        shell: bash
+        run: |
+          set -euo pipefail
+          UNFMT="$(gofmt -l cmd internal experiments)"
+          if [ -n "$UNFMT" ]; then
+            echo "Unformatted Go files:"
+            echo "$UNFMT"
+            exit 1
+          fi
+          git diff --check
+
+      - name: Run go vet and import DAG guard
+        shell: bash
+        run: |
+          set -euo pipefail
+          go vet -mod=readonly ./...
+          DOM_IMPORTS="$(go list -f '{{range .Imports}}{{.}}{{"\n"}}{{end}}' ./internal/domain)"
+          if echo "$DOM_IMPORTS" | grep -qE '^netweave\.local/|\.'; then
+            echo "internal/domain must be standard-library-only, found:"
+            echo "$DOM_IMPORTS"
+            exit 1
+          fi
+          APP_IMPORTS="$(go list -f '{{range .Imports}}{{.}}{{"\n"}}{{end}}' ./internal/app)"
+          if echo "$APP_IMPORTS" | grep -qE '^netweave\.local/netweave/internal/(store|transfer)'; then
+            echo "internal/app violates DAG boundary:"
+            echo "$APP_IMPORTS"
+            exit 1
+          fi
+          STORE_IMPORTS="$(go list -f '{{range .Imports}}{{.}}{{"\n"}}{{end}}' ./internal/store)"
+          if echo "$STORE_IMPORTS" | grep -qE '^netweave\.local/netweave/internal/(app|transfer|diag)'; then
+            echo "internal/store violates DAG boundary:"
+            echo "$STORE_IMPORTS"
+            exit 1
+          fi
+          echo "Import DAG guard PASS"
+
+      - name: Run native unit tests with coverage
+        shell: bash
+        run: |
+          set -euo pipefail
+          COV_FILE="${RUNNER_TEMP}/netweave-cover.out"
+          go test -mod=readonly -count=1 -timeout=5m -coverprofile="$COV_FILE" -v ./...
+          go tool cover -func="$COV_FILE" | tail -n 1
+          rm -f "$COV_FILE"
+
+      - name: Run native race detector (CGO_ENABLED=1)
+        shell: bash
+        env:
+          CGO_ENABLED: "1"
+        run: |
+          set -euo pipefail
+          go test -mod=readonly -race -count=1 -timeout=10m ./...
+
+      - name: Build CGO-free binaries and run CLI smoke tests
+        shell: bash
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          set -euo pipefail
+          OUT_DIR="${RUNNER_TEMP}/netweave-bins"
+          mkdir -p "$OUT_DIR"
+          EXT=""
+          if [ "${RUNNER_OS}" = "Windows" ]; then EXT=".exe"; fi
+          DESK="${OUT_DIR}/netweave-desktop${EXT}"
+          RECV="${OUT_DIR}/netweave-receiver${EXT}"
+          go build -mod=readonly -o "$DESK" ./cmd/netweave-desktop
+          go build -mod=readonly -o "$RECV" ./cmd/netweave-receiver
+          go build -mod=readonly ./internal/...
+
+          for BIN in "$DESK" "$RECV"; do
+            "$BIN" --version
+            "$BIN" --help > /dev/null
+            "$BIN" --check-config
+            "$BIN" --check-db
+            if "$BIN" --invalid-flag 2>/dev/null; then
+              echo "Expected non-zero exit for --invalid-flag on $BIN"
+              exit 1
+            fi
+          done
+          rm -rf "$OUT_DIR"
+          echo "CLI smoke tests PASS"
+
+      - name: Run pinned govulncheck (Linux)
+        if: matrix.os == 'ubuntu-24.04'
+        shell: bash
+        run: |
+          set -euo pipefail
+          go install golang.org/x/vuln/cmd/govulncheck@v1.1.4
+          "$(go env GOPATH)/bin/govulncheck" ./...

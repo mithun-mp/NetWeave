@@ -56,6 +56,12 @@ NetWeave/
 └── docs/               # Baseline setup, feasibility, audit, and cleanup docs
 ```
 
+## Automated Verification & CI
+
+GitHub Actions workflow: [`.github/workflows/ci.yml`](.github/workflows/ci.yml) (runs on native `ubuntu-24.04` and `windows-2022` runners with `contents: read`, SHA-pinned actions, `gofmt`, `go vet`, import-DAG checks, unit tests, `-race` with `CGO_ENABLED=1`, `CGO_ENABLED=0` builds, CLI/DB smoke tests, and pinned `govulncheck@v1.1.4`).
+
+> Note: Ubuntu CI verifies backend Linux execution (`unix.Flock`, `0700`/`0600` permissions, `SIGINT`/`SIGTERM` shutdown). It does **not** verify Kali-specific desktop runtime, Wails GTK4/WebKitGTK, or physical multi-uplink networking (`P02`–`P04`).
+
 ## Quick Verification
 
 From `<PROJECT_ROOT>`:
@@ -63,6 +69,7 @@ From `<PROJECT_ROOT>`:
 ```powershell
 go vet ./...
 go test -race -count=1 ./...
+go test -mod=readonly -count=1 ./internal/store
 go build ./...
 go run ./cmd/netweave-desktop --version
 go run ./cmd/netweave-desktop --check-config
