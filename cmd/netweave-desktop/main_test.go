@@ -95,6 +95,18 @@ func TestRun(t *testing.T) {
 			wantErrParts: []string{"DB_NOT_FOUND"},
 		},
 		{
+			name:         "list-interfaces redacted summary",
+			args:         []string{"--list-interfaces"},
+			wantCode:     0,
+			wantOutParts: []string{"Platform:", "Status:", "Observed:"},
+		},
+		{
+			name:         "list-interfaces redacted json",
+			args:         []string{"--list-interfaces", "--json"},
+			wantCode:     0,
+			wantOutParts: []string{`"status":`, `"interfaces":`},
+		},
+		{
 			name:         "unknown flag",
 			args:         []string{"--bogus"},
 			wantCode:     2,

@@ -15,6 +15,7 @@ import (
 
 	"netweave.local/netweave/internal/app"
 	"netweave.local/netweave/internal/diag"
+	"netweave.local/netweave/internal/platform"
 	"netweave.local/netweave/internal/store"
 )
 
@@ -37,6 +38,9 @@ func run(args []string, stdout, stderr io.Writer, env map[string]string) int {
 	checkConfig := fs.Bool("check-config", false, "validate configuration and emit redacted JSON summary")
 	checkDB := fs.Bool("check-db", false, "probe embedded SQLite engine, migrations, and integrity (uses disposable temp DB unless --db-path is given)")
 	runBackend := fs.Bool("run", false, "start foreground backend lifecycle (creates DB if missing; no UI/networking yet)")
+	listInterfaces := fs.Bool("list-interfaces", false, "run read-only OS network interface discovery (redacted summary by default)")
+	jsonOut := fs.Bool("json", false, "emit JSON output for --list-interfaces")
+	details := fs.Bool("details", false, "include local IP/MAC/native IDs in --list-interfaces output (do not publish!)")
 	dataDir := fs.String("data-dir", "", "optional application data directory for --run")
 	dbPath := fs.String("db-path", "", "optional explicit database path for --check-db or --run")
 
@@ -98,12 +102,71 @@ func run(args []string, stdout, stderr io.Writer, env map[string]string) int {
 		return runCheckDB(stdout, stderr, store.RoleDesktop, *dbPath)
 	}
 
+	if *listInterfaces {
+		return runListInterfaces(stdout, stderr, *jsonOut, *details)
+	}
+
 	if *runBackend {
 		return runForeground(stdout, stderr, app.RoleDesktop, *dataDir, *dbPath, *configPath, env)
 	}
 
 	fmt.Fprintf(stdout, "%s %s\n", appName, version)
 	fmt.Fprintln(stdout, "Development scaffold: configuration, diagnostics, SQLite, and lifecycle available (--check-config, --check-db, --run); desktop UI, networking, proxy, and transfer subsystems are not yet implemented.")
+	return 0
+}
+
+func runListInterfaces(stdout, stderr io.Writer, asJSON, showDetails bool) int {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	res, err := platform.NewDiscoverer().Discover(ctx)
+	if err != nil {
+		logCheckErr(stderr, "list_interfaces", "interface discovery failed", err)
+		return 1
+	}
+
+	if asJSON {
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		var payload any = res.RedactedSummary()
+		if showDetails {
+			payload = res
+		}
+		if encErr := enc.Encode(payload); encErr != nil {
+			logCheckErr(stderr, "list_interfaces", "failed encoding interface JSON", encErr)
+			return 1
+		}
+		return 0
+	}
+
+	fmt.Fprintf(stdout, "Platform: %s | Status: %s | Observed: %d interfaces | Warnings: %d\n",
+		res.Platform, res.Status, len(res.Interfaces), len(res.Warnings))
+	sum := res.RedactedSummary()
+	for i, it := range sum.Interfaces {
+		mtuStr := "unavailable"
+		if it.EffectiveMTU != nil {
+			mtuStr = fmt.Sprintf("%d", *it.EffectiveMTU)
+		}
+		spdStr := "unavailable"
+		if it.TxLinkSpeedBps != nil {
+			spdStr = fmt.Sprintf("%d bps", *it.TxLinkSpeedBps)
+		}
+		gwStr := "unknown"
+		if it.HasGateway != nil {
+			if *it.HasGateway {
+				gwStr = "present"
+			} else {
+				gwStr = "absent"
+			}
+		}
+		fmt.Fprintf(stdout, "- [%s] hint=%s native=%s admin=%s oper=%s ipv4=%v ipv6=%v mtu=%s tx_link=%s gw=%s uncertain=%v\n",
+			it.Alias, it.PreliminaryType, it.NativeTypeName, it.AdminState, it.OperState, it.HasIPv4, it.HasIPv6, mtuStr, spdStr, gwStr, it.Uncertain)
+		if showDetails && i < len(res.Interfaces) {
+			raw := res.Interfaces[i]
+			fmt.Fprintf(stdout, "    ifIndex=%d v6Index=%d addrs=%d gateways=%d dns=%d\n",
+				raw.IfIndex, raw.IPv6IfIndex, len(raw.Addresses), len(raw.Gateways), len(raw.DNSServers))
+		}
+	}
 	return 0
 }
 

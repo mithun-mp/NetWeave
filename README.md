@@ -25,7 +25,8 @@ Desktop-first, hardware-independent, workload-aware multi-interface network orch
 | Configuration management (`internal/app`) | **Implemented (Phase 02.3)** | Typed `Config`/`ConfigPatch`, `MC-05` precedence, strict JSON loader, cross-field validation, atomic `ConfigManager`; no SQLite prefs or lifecycle yet |
 | Structured diagnostics (`internal/diag`) | **Implemented (Phase 02.3)** | `log/slog` JSON logger, UTC timestamps, correlation IDs, recursive key-based redaction, safe `ErrorInfo` attributes |
 | SQLite persistence (`internal/store`) | **Implemented (Phase 02.4)** | `modernc.org/sqlite v1.64.0` (verified patched SQLite `>= 3.51.3`), embedded split migrations (`6` core / `10` desktop tables), bounded serialized writer, repos, WAL `PASSIVE` checkpoint & retention |
-| Remaining production modules (`platform`, `netintel`, `orchestrator`, UI) | **Not yet implemented** | Scheduled in Phases `02.5`–`09` per [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md) |
+| Platform interface discovery (`internal/platform`) | **Implemented (Phase 03.1, read-only)** | Windows `GetAdaptersAddresses` + `GetIfEntry2Ex` & Linux `NETLINK_ROUTE` + `sysfs`; redacted `--list-interfaces` CLI; no hot-plug/registry/binding yet |
+| Remaining production modules (`netintel`, `orchestrator`, UI) | **Not yet implemented** | Scheduled in Phases `03.2`–`09` per [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md) |
 
 ## Current vs. Proposed Technical Stack
 
@@ -74,6 +75,8 @@ go build ./...
 go run ./cmd/netweave-desktop --version
 go run ./cmd/netweave-desktop --check-config
 go run ./cmd/netweave-desktop --check-db
+go run ./cmd/netweave-desktop --list-interfaces
+go run ./cmd/netweave-desktop --list-interfaces --json
 go run ./cmd/netweave-desktop --run --data-dir "$env:TEMP\nw-desk-dev"
 go run ./cmd/netweave-receiver --version
 go run ./cmd/netweave-receiver --check-config
