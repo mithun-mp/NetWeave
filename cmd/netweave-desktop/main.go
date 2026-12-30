@@ -538,8 +538,10 @@ func mapStoreAdapterClass(cat netintel.Category) string {
 }
 
 type interfaceServiceAdapter struct {
-	svc *netintel.DiscoveryService
-	tel *netintel.TelemetryService
+	svc         *netintel.DiscoveryService
+	tel         *netintel.TelemetryService
+	probe       *netintel.ProbeService
+	probeStatus string
 }
 
 func (a *interfaceServiceAdapter) Start(ctx context.Context) error {
@@ -552,11 +554,25 @@ func (a *interfaceServiceAdapter) Start(ctx context.Context) error {
 			return err
 		}
 	}
+	if a.probe != nil {
+		if err := a.probe.Start(ctx); err != nil {
+			if a.tel != nil {
+				_ = a.tel.Stop(context.Background())
+			}
+			_ = a.svc.Stop(context.Background())
+			return err
+		}
+	}
 	return nil
 }
 
 func (a *interfaceServiceAdapter) Stop(ctx context.Context) error {
-	// Reverse shutdown order: stop telemetry producer BEFORE interface discovery.
+	// Exact reverse shutdown order: probes -> telemetry -> discovery (before DB close).
+	if a.probe != nil {
+		if err := a.probe.Stop(ctx); err != nil {
+			return err
+		}
+	}
 	if a.tel != nil {
 		if err := a.tel.Stop(ctx); err != nil {
 			return err
@@ -570,6 +586,10 @@ func (a *interfaceServiceAdapter) Status() app.InterfaceServiceStatus {
 	var telOK, telErr, telDrop uint64
 	if a.tel != nil {
 		telOK, telErr, telDrop = a.tel.Stats()
+	}
+	probePaths := 0
+	if a.probe != nil {
+		probePaths = len(a.probe.Store().Snapshot().Paths)
 	}
 	return app.InterfaceServiceStatus{
 		DiscoveryStatus:         string(sum.DiscoveryStatus),
@@ -586,6 +606,8 @@ func (a *interfaceServiceAdapter) Status() app.InterfaceServiceStatus {
 		TelemetrySamplesOK:      telOK,
 		TelemetrySamplesErrors:  telErr,
 		TelemetryRollupsDropped: telDrop,
+		ProbeStatus:             a.probeStatus,
+		ProbePathCount:          probePaths,
 		LastErrorCode:           lastErr,
 		LastCompleteAt:          sum.LastCompleteAt,
 	}
@@ -741,7 +763,50 @@ func openDesktopInterfaceService(_ context.Context, db app.DBHandle, procID doma
 	if err != nil {
 		return nil, err
 	}
-	return &interfaceServiceAdapter{svc: svc, tel: telSvc}, nil
+	// MOD-06 active probe service: real binder wired when explicitly enabled with authorized endpoints.
+	// Default installation remains disabled with zero external probe traffic (PRB-01 / PRB-02).
+	ps, err := netintel.NewProbeStore(netintel.ProbeStoreOptions{
+		ProcessInstance: procID,
+		WindowSize:      cfg.Probe.LossWindowSize,
+		Freshness:       time.Duration(cfg.Health.StaleAfterSeconds) * time.Second,
+	})
+	if err != nil {
+		return nil, err
+	}
+	probeStatus := "disabled"
+	var probeSvc *netintel.ProbeService
+	if cfg.Probe.Enabled {
+		eps, epErr := parseConfiguredProbeEndpoints(cfg.Probe.Endpoints)
+		if epErr != nil {
+			return nil, epErr
+		}
+		if len(eps) == 0 {
+			probeStatus = "awaiting_endpoints"
+		} else {
+			binder, bErr := platform.NewSocketBinder(platform.BinderOptions{
+				Validator: &registryPathValidator{
+					registry: reg,
+					disc:     platform.NewDiscoverer(),
+				},
+			})
+			if bErr != nil {
+				return nil, bErr
+			}
+			probeSvc, err = netintel.NewProbeService(reg, ps, platformProbeDialer{binder: binder}, netintel.ProbeServiceConfig{
+				Enabled:          true,
+				Endpoints:        eps,
+				Interval:         cfg.ProbeInterval(),
+				Timeout:          cfg.ProbeTimeout(),
+				MaxOverlap:       cfg.Probe.MaxOverlapping,
+				MaxGlobalWorkers: 8,
+			})
+			if err != nil {
+				return nil, err
+			}
+			probeStatus = "active"
+		}
+	}
+	return &interfaceServiceAdapter{svc: svc, tel: telSvc, probe: probeSvc, probeStatus: probeStatus}, nil
 }
 
 func runCheckDB(stdout, stderr io.Writer, role store.Role, explicitPath string) int {

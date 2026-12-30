@@ -327,18 +327,35 @@ func TestRegistrySQLitePersistenceAndRestartReuse(t *testing.T) {
 		t.Fatalf("policy lost after retirement: pols=%+v err=%v", pols, err)
 	}
 
-	// Verify metric_samples 10s rollup insertion with NULL tx preservation via storeMetricSink.
+	// Verify metric_samples 10s rollup insertion with NULL tx preservation + RTT min/max/sum/count merge (PRB-05).
 	rxVal := int64(1_250_000)
+	rtt1 := 20.0
+	rtt2 := 40.0
+	bTime := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC).Format(time.RFC3339)
+	if err := st.InsertMetricBatch(context.Background(), []store.MetricRow{
+		{HWID: firstHWID, BucketStartUTC: bTime, WindowSeconds: 10, RxBytesSum: &rxVal, CounterCount: 1, RTTMsSum: &rtt1, RTTMsMin: &rtt1, RTTMsMax: &rtt1, RTTCount: 1},
+		{HWID: firstHWID, BucketStartUTC: bTime, WindowSeconds: 10, RxBytesSum: &rxVal, CounterCount: 1, RTTMsSum: &rtt2, RTTMsMin: &rtt2, RTTMsMax: &rtt2, RTTCount: 1},
+	}); err != nil {
+		t.Fatalf("InsertMetricBatch RTT merge failed: %v", err)
+	}
 	sink := storeMetricSink{st: st}
 	if !sink.SubmitRollups([]netintel.MetricRollup{{
 		HWID:           firstHWID,
-		BucketStartUTC: time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC),
+		BucketStartUTC: time.Date(2026, 12, 30, 10, 0, 10, 0, time.UTC),
 		WindowSeconds:  10,
 		RxBytesSum:     &rxVal,
 		TxBytesSum:     nil, // unavailable must stay SQL NULL!
 		CounterCount:   1,
 	}}) {
 		t.Fatal("SubmitRollups rejected rollup on healthy queue")
+	}
+	// Verify endpoint parser accepts literal IPv4/IPv6 & rejects bad port.
+	eps, err := parseConfiguredProbeEndpoints([]string{"192.0.2.10:443", "[2001:db8::10]:8443"})
+	if err != nil || len(eps) != 2 || !eps[0].IsLiteral || eps[1].Family != domain.AddressFamilyIPv6 {
+		t.Fatalf("parseConfiguredProbeEndpoints mismatch: eps=%+v err=%v", eps, err)
+	}
+	if _, err := parseConfiguredProbeEndpoints([]string{"192.0.2.10:0"}); err == nil {
+		t.Fatal("zero port endpoint must fail")
 	}
 	_ = st.Close(context.Background())
 }

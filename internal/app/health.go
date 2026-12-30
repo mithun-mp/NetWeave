@@ -50,6 +50,8 @@ type InterfaceServiceStatus struct {
 	TelemetrySamplesOK      uint64    `json:"telemetry_samples_ok"`
 	TelemetrySamplesErrors  uint64    `json:"telemetry_samples_errors"`
 	TelemetryRollupsDropped uint64    `json:"telemetry_rollups_dropped"`
+	ProbeStatus             string    `json:"probe_status,omitempty"`
+	ProbePathCount          int       `json:"probe_path_count"`
 	LastErrorCode           string    `json:"last_error_code,omitempty"`
 	LastCompleteAt          time.Time `json:"last_complete_at,omitempty"`
 }

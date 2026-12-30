@@ -852,6 +852,9 @@ func (s *Store) InsertMetricBatch(ctx context.Context, rows []MetricRow) error {
 	})
 }
 
+// TrySubmitMetricBatch enqueues an additive (NON-IDEMPOTENT) metric batch onto the bounded
+// lossy telemetry queue. Callers MUST NOT retry a batch after an uncertain commit outcome (PRB-05).
+// Returns true on queue admission only (NOT proof of SQLite commit).
 func (s *Store) TrySubmitMetricBatch(rows []MetricRow) bool {
 	if s.role != RoleDesktop || len(rows) == 0 {
 		return false
@@ -876,6 +879,20 @@ func insertMetricRowsTx(ctx context.Context, tx *Tx, rows []MetricRow) error {
 			   rx_bytes_sum = CASE WHEN metric_samples.rx_bytes_sum IS NULL AND excluded.rx_bytes_sum IS NULL THEN NULL ELSE COALESCE(metric_samples.rx_bytes_sum, 0) + COALESCE(excluded.rx_bytes_sum, 0) END,
 			   tx_bytes_sum = CASE WHEN metric_samples.tx_bytes_sum IS NULL AND excluded.tx_bytes_sum IS NULL THEN NULL ELSE COALESCE(metric_samples.tx_bytes_sum, 0) + COALESCE(excluded.tx_bytes_sum, 0) END,
 			   counter_count = metric_samples.counter_count + excluded.counter_count,
+			   rtt_ms_sum = CASE WHEN metric_samples.rtt_ms_sum IS NULL AND excluded.rtt_ms_sum IS NULL THEN NULL ELSE COALESCE(metric_samples.rtt_ms_sum, 0.0) + COALESCE(excluded.rtt_ms_sum, 0.0) END,
+			   rtt_ms_min = CASE
+			     WHEN metric_samples.rtt_ms_min IS NULL THEN excluded.rtt_ms_min
+			     WHEN excluded.rtt_ms_min IS NULL THEN metric_samples.rtt_ms_min
+			     WHEN excluded.rtt_ms_min < metric_samples.rtt_ms_min THEN excluded.rtt_ms_min
+			     ELSE metric_samples.rtt_ms_min
+			   END,
+			   rtt_ms_max = CASE
+			     WHEN metric_samples.rtt_ms_max IS NULL THEN excluded.rtt_ms_max
+			     WHEN excluded.rtt_ms_max IS NULL THEN metric_samples.rtt_ms_max
+			     WHEN excluded.rtt_ms_max > metric_samples.rtt_ms_max THEN excluded.rtt_ms_max
+			     ELSE metric_samples.rtt_ms_max
+			   END,
+			   rtt_count = metric_samples.rtt_count + excluded.rtt_count,
 			   probe_ok_count = metric_samples.probe_ok_count + excluded.probe_ok_count,
 			   probe_fail_count = metric_samples.probe_fail_count + excluded.probe_fail_count`,
 			m.HWID, m.ProfileID, m.BucketStartUTC, m.WindowSeconds,
