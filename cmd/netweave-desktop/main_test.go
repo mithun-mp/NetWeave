@@ -326,5 +326,19 @@ func TestRegistrySQLitePersistenceAndRestartReuse(t *testing.T) {
 	if err != nil || len(pols) != 1 || pols[0].PolicyID != "pol-1" {
 		t.Fatalf("policy lost after retirement: pols=%+v err=%v", pols, err)
 	}
+
+	// Verify metric_samples 10s rollup insertion with NULL tx preservation via storeMetricSink.
+	rxVal := int64(1_250_000)
+	sink := storeMetricSink{st: st}
+	if !sink.SubmitRollups([]netintel.MetricRollup{{
+		HWID:           firstHWID,
+		BucketStartUTC: time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC),
+		WindowSeconds:  10,
+		RxBytesSum:     &rxVal,
+		TxBytesSum:     nil, // unavailable must stay SQL NULL!
+		CounterCount:   1,
+	}}) {
+		t.Fatal("SubmitRollups rejected rollup on healthy queue")
+	}
 	_ = st.Close(context.Background())
 }

@@ -34,8 +34,10 @@ const (
 	iflaAddress     = 1
 	iflaIfName      = 3
 	iflaMTU         = 4
+	iflaStats       = 7
 	iflaOperState   = 16
 	iflaLinkInfo    = 18
+	iflaStats64     = 23
 	iflaCarrier     = 33
 	iflaPermAddress = 54
 
@@ -47,6 +49,19 @@ const (
 
 	maxNetlinkMessages = 4096
 )
+
+type rawLinkStats struct {
+	Source     string
+	Width      CounterWidth
+	RxPackets  *uint64
+	TxPackets  *uint64
+	RxBytes    *uint64
+	TxBytes    *uint64
+	RxErrors   *uint64
+	TxErrors   *uint64
+	RxDiscards *uint64
+	TxDiscards *uint64
+}
 
 type rawLinkMsg struct {
 	Index        uint32
@@ -60,6 +75,7 @@ type rawLinkMsg struct {
 	MAC          *string
 	PermanentMAC *string
 	LinkKind     string
+	Stats        *rawLinkStats
 }
 
 type rawAddrMsg struct {
@@ -171,6 +187,7 @@ func parseLinkMessage(payload []byte, bo binary.ByteOrder) (rawLinkMsg, []Warnin
 		OperState:  domain.OperStateUnknown,
 	}
 	var warnings []Warning
+	sawStats64 := false
 	err := walkRtAttrs(payload[ifInfoMsgLen:], bo, func(attrType uint16, val []byte) {
 		switch attrType {
 		case iflaIfName:
@@ -198,6 +215,24 @@ func parseLinkMessage(payload []byte, bo binary.ByteOrder) (rawLinkMsg, []Warnin
 			if len(val) >= 1 {
 				b := val[0] != 0
 				msg.Carrier = &b
+			}
+		case iflaStats64:
+			sawStats64 = true
+			if st, ok := parseStats64(val, bo); ok {
+				msg.Stats = st
+			} else {
+				// Do NOT silently downgrade to IFLA_STATS after a malformed IFLA_STATS64 (TEL-03).
+				msg.Stats = nil
+				warnings = append(warnings, Warning{Code: "NL_BAD_STATS64", Interface: msg.Name, Message: "truncated IFLA_STATS64 attribute"})
+			}
+		case iflaStats:
+			// Use 32-bit stats strictly as fallback when no IFLA_STATS64 attribute was present.
+			if !sawStats64 && msg.Stats == nil {
+				if st, ok := parseStats32(val, bo); ok {
+					msg.Stats = st
+				} else {
+					warnings = append(warnings, Warning{Code: "NL_BAD_STATS32", Interface: msg.Name, Message: "truncated IFLA_STATS attribute"})
+				}
 			}
 		case iflaLinkInfo:
 			_ = walkRtAttrs(val, bo, func(subType uint16, subVal []byte) {
@@ -285,6 +320,52 @@ func parseRawIP(family uint8, raw []byte) (string, bool) {
 		return addr.String(), true
 	}
 	return "", false
+}
+
+func parseStats64(val []byte, bo binary.ByteOrder) (*rawLinkStats, bool) {
+	// struct rtnl_link_stats64 begins with 8 uint64 fields (64 bytes minimum across Linux kernels).
+	if len(val) < 64 {
+		return nil, false
+	}
+	u := func(off int) *uint64 {
+		v := bo.Uint64(val[off : off+8])
+		return &v
+	}
+	return &rawLinkStats{
+		Source:     "linux-netlink-stats64",
+		Width:      CounterWidth64,
+		RxPackets:  u(0),
+		TxPackets:  u(8),
+		RxBytes:    u(16),
+		TxBytes:    u(24),
+		RxErrors:   u(32),
+		TxErrors:   u(40),
+		RxDiscards: u(48),
+		TxDiscards: u(56),
+	}, true
+}
+
+func parseStats32(val []byte, bo binary.ByteOrder) (*rawLinkStats, bool) {
+	// struct rtnl_link_stats begins with 8 uint32 fields (32 bytes minimum).
+	if len(val) < 32 {
+		return nil, false
+	}
+	u := func(off int) *uint64 {
+		v := uint64(bo.Uint32(val[off : off+4]))
+		return &v
+	}
+	return &rawLinkStats{
+		Source:     "linux-netlink-stats32",
+		Width:      CounterWidth32,
+		RxPackets:  u(0),
+		TxPackets:  u(4),
+		RxBytes:    u(8),
+		TxBytes:    u(12),
+		RxErrors:   u(16),
+		TxErrors:   u(20),
+		RxDiscards: u(24),
+		TxDiscards: u(28),
+	}, true
 }
 
 func linuxOperState(code uint8) domain.OperState {

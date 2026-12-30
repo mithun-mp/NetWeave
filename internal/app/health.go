@@ -36,19 +36,22 @@ type MaintenanceStatus struct {
 
 // InterfaceServiceStatus carries redacted dynamic interface registry health (zero IPs/MACs/GUIDs/LUIDs).
 type InterfaceServiceStatus struct {
-	DiscoveryStatus     string    `json:"discovery_status"`
-	SnapshotVersion     uint64    `json:"snapshot_version"`
-	TotalActive         int       `json:"total_active"`
-	PhysicalCount       int       `json:"physical_count"`
-	LogicalCount        int       `json:"logical_count"`
-	StaleCount          int       `json:"stale_count"`
-	TombstoneCount      int       `json:"tombstone_count"`
-	DuplicateCount      int       `json:"duplicate_count"`
-	ConsecutiveFailures int       `json:"consecutive_failures"`
-	PersistOK           uint64    `json:"persist_ok"`
-	PersistErrors       uint64    `json:"persist_errors"`
-	LastErrorCode       string    `json:"last_error_code,omitempty"`
-	LastCompleteAt      time.Time `json:"last_complete_at,omitempty"`
+	DiscoveryStatus         string    `json:"discovery_status"`
+	SnapshotVersion         uint64    `json:"snapshot_version"`
+	TotalActive             int       `json:"total_active"`
+	PhysicalCount           int       `json:"physical_count"`
+	LogicalCount            int       `json:"logical_count"`
+	StaleCount              int       `json:"stale_count"`
+	TombstoneCount          int       `json:"tombstone_count"`
+	DuplicateCount          int       `json:"duplicate_count"`
+	ConsecutiveFailures     int       `json:"consecutive_failures"`
+	PersistOK               uint64    `json:"persist_ok"`
+	PersistErrors           uint64    `json:"persist_errors"`
+	TelemetrySamplesOK      uint64    `json:"telemetry_samples_ok"`
+	TelemetrySamplesErrors  uint64    `json:"telemetry_samples_errors"`
+	TelemetryRollupsDropped uint64    `json:"telemetry_rollups_dropped"`
+	LastErrorCode           string    `json:"last_error_code,omitempty"`
+	LastCompleteAt          time.Time `json:"last_complete_at,omitempty"`
 }
 
 // HealthSnapshot is an immutable, redacted view of application lifecycle health (no paths/secrets).

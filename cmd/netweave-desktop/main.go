@@ -539,27 +539,55 @@ func mapStoreAdapterClass(cat netintel.Category) string {
 
 type interfaceServiceAdapter struct {
 	svc *netintel.DiscoveryService
+	tel *netintel.TelemetryService
 }
 
-func (a *interfaceServiceAdapter) Start(ctx context.Context) error { return a.svc.Start(ctx) }
-func (a *interfaceServiceAdapter) Stop(ctx context.Context) error  { return a.svc.Stop(ctx) }
+func (a *interfaceServiceAdapter) Start(ctx context.Context) error {
+	if err := a.svc.Start(ctx); err != nil {
+		return err
+	}
+	if a.tel != nil {
+		if err := a.tel.Start(ctx); err != nil {
+			_ = a.svc.Stop(context.Background())
+			return err
+		}
+	}
+	return nil
+}
+
+func (a *interfaceServiceAdapter) Stop(ctx context.Context) error {
+	// Reverse shutdown order: stop telemetry producer BEFORE interface discovery.
+	if a.tel != nil {
+		if err := a.tel.Stop(ctx); err != nil {
+			return err
+		}
+	}
+	return a.svc.Stop(ctx)
+}
 func (a *interfaceServiceAdapter) Status() app.InterfaceServiceStatus {
 	sum := a.svc.Registry().Snapshot().RedactedSummary()
 	okCnt, errCnt, lastErr := a.svc.PersistenceCounts()
+	var telOK, telErr, telDrop uint64
+	if a.tel != nil {
+		telOK, telErr, telDrop = a.tel.Stats()
+	}
 	return app.InterfaceServiceStatus{
-		DiscoveryStatus:     string(sum.DiscoveryStatus),
-		SnapshotVersion:     sum.Version,
-		TotalActive:         sum.TotalActive,
-		PhysicalCount:       sum.PhysicalCount,
-		LogicalCount:        sum.LogicalCount,
-		StaleCount:          sum.StaleCount,
-		TombstoneCount:      sum.TombstoneCount,
-		DuplicateCount:      sum.DuplicateCount,
-		ConsecutiveFailures: sum.ConsecutiveFailures,
-		PersistOK:           okCnt,
-		PersistErrors:       errCnt,
-		LastErrorCode:       lastErr,
-		LastCompleteAt:      sum.LastCompleteAt,
+		DiscoveryStatus:         string(sum.DiscoveryStatus),
+		SnapshotVersion:         sum.Version,
+		TotalActive:             sum.TotalActive,
+		PhysicalCount:           sum.PhysicalCount,
+		LogicalCount:            sum.LogicalCount,
+		StaleCount:              sum.StaleCount,
+		TombstoneCount:          sum.TombstoneCount,
+		DuplicateCount:          sum.DuplicateCount,
+		ConsecutiveFailures:     sum.ConsecutiveFailures,
+		PersistOK:               okCnt,
+		PersistErrors:           errCnt,
+		TelemetrySamplesOK:      telOK,
+		TelemetrySamplesErrors:  telErr,
+		TelemetryRollupsDropped: telDrop,
+		LastErrorCode:           lastErr,
+		LastCompleteAt:          sum.LastCompleteAt,
 	}
 }
 
@@ -569,11 +597,101 @@ func hashedHostScope() string {
 	return "host_" + hex.EncodeToString(sum[:8])
 }
 
+type platformCounterAdapter struct {
+	reader platform.CounterReader
+}
+
+func (p platformCounterAdapter) Collect(ctx context.Context, snap netintel.RegistrySnapshot) ([]netintel.CounterSample, error) {
+	targets := make([]platform.CounterTarget, 0, len(snap.Interfaces))
+	byIdx := make(map[uint32]netintel.RuntimeInterface, len(snap.Interfaces))
+	byLUID := make(map[uint64]netintel.RuntimeInterface, len(snap.Interfaces))
+	for _, it := range snap.Interfaces {
+		if it.State == domain.IfaceStateRemoved {
+			continue
+		}
+		targets = append(targets, platform.CounterTarget{
+			IfIndex:       it.RuntimeKey.IfIndex,
+			LUID:          it.RuntimeKey.LUID,
+			InterfaceGUID: it.RuntimeKey.InterfaceGUID,
+			NativeName:    it.Observation.Name,
+		})
+		if it.RuntimeKey.LUID != nil && *it.RuntimeKey.LUID != 0 {
+			byLUID[*it.RuntimeKey.LUID] = it
+		} else if it.RuntimeKey.IfIndex != 0 {
+			byIdx[it.RuntimeKey.IfIndex] = it
+		}
+	}
+	batch := p.reader.ReadCounters(ctx, targets)
+	if batch.Err != nil {
+		return nil, batch.Err
+	}
+	out := make([]netintel.CounterSample, 0, len(batch.Counters))
+	for _, c := range batch.Counters {
+		var ri netintel.RuntimeInterface
+		var ok bool
+		if c.LUID != nil && *c.LUID != 0 {
+			ri, ok = byLUID[*c.LUID]
+		}
+		if !ok && c.IfIndex != 0 {
+			ri, ok = byIdx[c.IfIndex]
+		}
+		if !ok {
+			continue
+		}
+		out = append(out, netintel.CounterSample{
+			ProcessInstance: ri.ProcessInstance,
+			InterfaceID:     ri.ID,
+			Generation:      ri.Generation,
+			PersistentHWID:  ri.PersistentHWID,
+			ProfileID:       string(ri.NetworkProfileID),
+			CounterSource:   c.CounterSource,
+			CounterWidth:    string(c.Width),
+			ObservedAt:      c.ObservedAt,
+			MonotonicNs:     c.MonotonicNs,
+			RxBytes:         c.RxBytes,
+			TxBytes:         c.TxBytes,
+			RxPackets:       c.RxPackets,
+			TxPackets:       c.TxPackets,
+			RxErrors:        c.RxErrors,
+			TxErrors:        c.TxErrors,
+			RxDiscards:      c.RxDiscards,
+			TxDiscards:      c.TxDiscards,
+			RxLinkSpeedBps:  c.RxLinkSpeedBps,
+			TxLinkSpeedBps:  c.TxLinkSpeedBps,
+		})
+	}
+	return out, nil
+}
+
+type storeMetricSink struct {
+	st *store.Store
+}
+
+func (m storeMetricSink) SubmitRollups(batch []netintel.MetricRollup) bool {
+	rows := make([]store.MetricRow, len(batch))
+	for i, r := range batch {
+		rows[i] = store.MetricRow{
+			HWID:           r.HWID,
+			ProfileID:      r.ProfileID,
+			BucketStartUTC: r.BucketStartUTC.UTC().Format(time.RFC3339),
+			WindowSeconds:  r.WindowSeconds,
+			RxBytesSum:     r.RxBytesSum,
+			TxBytesSum:     r.TxBytesSum,
+			CounterCount:   r.CounterCount,
+		}
+	}
+	return m.st.TrySubmitMetricBatch(rows)
+}
+
 func openDesktopInterfaceService(_ context.Context, db app.DBHandle, procID domain.ProcessInstanceID, cfg app.Config) (app.InterfaceService, error) {
 	hostScope := hashedHostScope()
 	poll := time.Duration(cfg.Monitoring.HotPlugPollIntervalMs) * time.Millisecond
 	if poll <= 0 {
 		poll = 5 * time.Second
+	}
+	sampleInterval := time.Duration(cfg.Monitoring.PassiveSampleIntervalMs) * time.Millisecond
+	if sampleInterval <= 0 {
+		sampleInterval = time.Second
 	}
 	reg, err := netintel.NewRegistry(netintel.RegistryOptions{
 		ProcessInstance: procID,
@@ -584,8 +702,10 @@ func openDesktopInterfaceService(_ context.Context, db app.DBHandle, procID doma
 		return nil, err
 	}
 	var hwStore netintel.HardwareStore
+	var metricSink netintel.MetricSink
 	if sa, ok := db.(*storeAdapter); ok && sa.st != nil {
 		hwStore = storeHardwareAdapter{st: sa.st, hostScope: hostScope}
+		metricSink = storeMetricSink{st: sa.st}
 	}
 	svc, err := netintel.NewDiscoveryService(
 		platformBatchAdapter{disc: platform.NewDiscoverer()},
@@ -600,7 +720,28 @@ func openDesktopInterfaceService(_ context.Context, db app.DBHandle, procID doma
 	if err != nil {
 		return nil, err
 	}
-	return &interfaceServiceAdapter{svc: svc}, nil
+	ts, err := netintel.NewTelemetryStore(netintel.TelemetryStoreOptions{
+		ProcessInstance: procID,
+		StaleAfter:      sampleInterval * 3,
+	})
+	if err != nil {
+		return nil, err
+	}
+	telSvc, err := netintel.NewTelemetryService(
+		reg,
+		platformCounterAdapter{reader: platform.NewCounterReader()},
+		ts,
+		metricSink,
+		netintel.TelemetryServiceConfig{
+			SampleInterval: sampleInterval,
+			SampleTimeout:  2 * time.Second,
+			MaxBackoff:     15 * time.Second,
+		},
+	)
+	if err != nil {
+		return nil, err
+	}
+	return &interfaceServiceAdapter{svc: svc, tel: telSvc}, nil
 }
 
 func runCheckDB(stdout, stderr io.Writer, role store.Role, explicitPath string) int {
